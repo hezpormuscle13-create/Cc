@@ -608,6 +608,8 @@ class FloatingService : Service() {
     private lateinit var wm: WindowManager
     private var toolbar: LinearLayout? = null
     private var mappingRoot: FrameLayout? = null
+    private var mousePanel: FrameLayout? = null
+    private var cursorVisible = true
     private var selected: TextView? = null
     private var gameId: String = "default"
     private var mouseSensitivity = 1f
@@ -652,7 +654,10 @@ class FloatingService : Service() {
         bar.addView(icon("🖱") { showMousePanel() })
         bar.addView(icon("🎯") { InputHelper.stopMacro()
             Toast.makeText(this, "Đã dừng macro", Toast.LENGTH_SHORT).show() })
-        bar.addView(icon("👁") { cursor.hide() })
+        bar.addView(icon("👁") {
+            cursorVisible = !cursorVisible
+            if (cursorVisible) cursor.show() else cursor.hide()
+        })
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -669,8 +674,8 @@ class FloatingService : Service() {
     private fun toggleCollapse() {
         collapsed = !collapsed
         val bar = toolbar ?: return
-        if (collapsed) bar.visibility = View.GONE
-        else bar.visibility = View.VISIBLE
+        for (i in 1 until bar.childCount)
+            bar.getChildAt(i).visibility = if (collapsed) View.GONE else View.VISIBLE
     }
 
     private fun drag(v: View, pos: () -> Pair<Float, Float>,
@@ -738,19 +743,19 @@ class FloatingService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.CENTER }
-        removePanel()
-        wm.addView(c, lp); mappingRoot = c
+        closeEditor(); removePanel()
+        wm.addView(c, lp); mousePanel = c
     }
 
     private fun removePanel() {
-        mappingRoot?.let { runCatching { wm.removeView(it) } }
-        mappingRoot = null
+        mousePanel?.let { runCatching { wm.removeView(it) } }
+        mousePanel = null
     }
 
     // ============ TRÌNH ĐẶT PHÍM ============
     private fun toggleMapping() {
         if (mappingRoot != null) { closeEditor(); return }
-        openEditor()
+        removePanel(); openEditor()
     }
 
     private fun chipView(k: KeyConfig): TextView = TextView(this).apply {
@@ -876,7 +881,7 @@ class FloatingService : Service() {
     override fun onDestroy() {
         toolbar?.let { runCatching { wm.removeView(it) } }
         mappingRoot?.let { runCatching { wm.removeView(it) } }
-        cursor.hide(); super.onDestroy()
+        removePanel(); cursor.hide(); super.onDestroy()
     }
 }
 EOF
@@ -1002,7 +1007,7 @@ class MacroActivity : AppCompatActivity() {
 
     private fun btn(t: String, action: () -> Unit) = Button(this).apply {
         text = t; setTextColor(Color.WHITE); textSize = 14f
-        background = ContextCompat.getDrawable(this, R.drawable.btn_neon)
+        background = ContextCompat.getDrawable(this@MacroActivity, R.drawable.btn_neon)
         setOnClickListener { action() }
     }
 
@@ -1068,6 +1073,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
@@ -1083,7 +1089,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swOverlay: SwitchCompat
     private lateinit var gameList: LinearLayout
     private var video: VideoView? = null
-    private var panelRoot: FrameLayout? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
         if (code == ShizukuHelper.REQ_CODE) refreshStatus()
@@ -1219,7 +1224,6 @@ class MainActivity : AppCompatActivity() {
         val bgId = resources.getIdentifier("bg", "raw", packageName)
         if (bgId == 0) return null
         val vv = VideoView(this)
-        vv.setBackgroundColor(Color.BLACK)
         if (Build.VERSION.SDK_INT >= 26) vv.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
         vv.setVideoURI(Uri.parse("android.resource://$packageName/$bgId"))
         vv.setOnPreparedListener { mp ->
@@ -1264,38 +1268,18 @@ class MainActivity : AppCompatActivity() {
         val names = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
         val pkgs = apps.map { it.activityInfo.packageName }
 
-        val listView = ListView(this).apply {
-            adapter = ArrayAdapter(this@MainActivity,
-                android.R.layout.simple_list_item_1, names)
-            setOnItemClickListener { _, _, pos, _ ->
-                val name = names[pos]; val pkg = pkgs[pos]
-                val existing = GameStore.list(this@MainActivity)
-                if (existing.any { it.packageName == pkg }) {
+        AlertDialog.Builder(this)
+            .setTitle("Chọn game")
+            .setItems(names) { _, pos ->
+                if (GameStore.list(this).any { it.packageName == pkgs[pos] }) {
                     toast("Game này đã có trong danh sách")
                 } else {
-                    GameStore.add(this@MainActivity, name, pkg)
-                    refreshGames(); toast("Đã thêm: $name")
-                    (parent as? FrameLayout)?.removeView(this)
-                    panelRoot?.let { runCatching { (it.parent as? ViewGroup)?.removeView(it) } }
+                    GameStore.add(this, names[pos], pkgs[pos])
+                    refreshGames(); toast("Đã thêm: ${names[pos]}")
                 }
             }
-        }
-        val container = FrameLayout(this).apply {
-            setBackgroundColor(0xCC000000.toInt())
-            addView(listView, FrameLayout.LayoutParams(-1, -1).apply {
-                margins = dp(40)
-            })
-        }
-        val lp = WindowManager.LayoutParams(
-            -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER }
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        wm.addView(container, lp)
-        panelRoot = container
-        listView.setOnItemLongClickListener { _, _, _, _ ->
-            runCatching { wm.removeView(container) }; panelRoot = null; true
-        }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun refreshGames() {
@@ -1329,6 +1313,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchGame(g: Game) {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Hãy bật quyền xuất hiện trên cùng trước"); return
+        }
         startActivity(Intent(this, GameActivity::class.java).apply {
             putExtra("id", g.id); putExtra("name", g.name); putExtra("pkg", g.packageName)
         })
