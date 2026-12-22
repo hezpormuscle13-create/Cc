@@ -519,7 +519,7 @@ object TouchInjector {
         points[id] = jitter(x) to jitter(y)
         pressures[id] = 0.85f + Random.nextFloat() * 0.15f
         if (points.size == 1) {
-            downTime = SystemClock.uptimeMillis() + Random.nextLong(0, 12)
+            downTime = SystemClock.uptimeMillis()
             send(MotionEvent.ACTION_DOWN)
         } else send(MotionEvent.ACTION_POINTER_DOWN or
             (points.keys.indexOf(id) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
@@ -628,9 +628,6 @@ class InputEngine(
     private var readyAt = 0L
     private var lastFlush = 0L
     private var fast = false
-
-    // ant-ban: pointer ID pool (dùng xoay vòng, không dùng đi dùng lại 1 cái)
-    private var pointerCounter = 2
 
     private val flushTask = Runnable { flush() }
     private val idleTask = Runnable { liftLook() }
@@ -762,11 +759,8 @@ class InputEngine(
         }
     }
 
-    // ant-ban: cấp pointer ID xoay vòng, tránh dùng chung 1 id
-    private fun pointer(index: Int): Int {
-        pointerCounter = 2 + (pointerCounter % 12)
-        return pointerCounter++
-    }
+    // mỗi nút giữ đúng 1 pointer ID để lúc nhả đúng ngón đã nhấn (0 = joystick, 1 = kéo tâm)
+    private fun pointer(index: Int) = 2 + index % 14
     private fun cx(k: KeyConfig) = k.x + k.size / 2f
     private fun cy(k: KeyConfig) = k.y + k.size / 2f
 
@@ -776,12 +770,7 @@ class InputEngine(
         val baseDuration = k.opt.optInt("duration", 50).toLong()
         val duration = (baseDuration + Random.nextLong(0, 18)).coerceAtLeast(10)
         when (k.opt.optInt("mode", 0)) {
-            0 -> {
-                // ant-ban: 1-5% miss giống tay thật (tắt được qua opt)
-                if (k.opt.optBoolean("human", true) && TouchInjector.humanMiss(2)) return
-                // ant-ban: delay nhấn 0-12ms giống phản xạ
-                h.postDelayed({ TouchInjector.down(id, cx(k), cy(k)) }, Random.nextLong(0, 12))
-            }
+            0 -> TouchInjector.down(id, cx(k), cy(k))   // đè ngay, nhả khi thả chuột
             1 -> {
                 TouchInjector.down(id, cx(k), cy(k))
                 h.postDelayed({ TouchInjector.up(id) }, duration)
