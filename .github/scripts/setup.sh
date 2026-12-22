@@ -87,6 +87,10 @@ EOF
 cat > app/src/main/AndroidManifest.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
@@ -107,16 +111,9 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
 
         <service
-            android:name=".service.MouseAccessibilityService"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService"/>
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_config"/>
-        </service>
+            android:name=".service.FloatingService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false"/>
 
         <activity
             android:name=".MainActivity"
@@ -135,21 +132,7 @@ EOF
 cat > $R/values/strings.xml << 'EOF'
 <resources>
     <string name="app_name">Tool Mouse Pro</string>
-    <string name="accessibility_desc">Hỗ trợ kéo tâm và nắn thẳng chuột OTG</string>
 </resources>
-EOF
-
-cat > $R/xml/accessibility_config.xml << 'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeAllMask"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents"
-    android:canPerformGestures="true"
-    android:canRequestFilterKeyEvents="true"
-    android:canRetrieveWindowContent="true"
-    android:notificationTimeout="50"
-    android:description="@string/accessibility_desc"/>
 EOF
 
 cat > $R/xml/file_paths.xml << 'EOF'
@@ -174,97 +157,6 @@ class App : Application() {
             val ch = NotificationChannel("tpc", "Tool Mouse Pro", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
-    }
-}
-EOF
-
-cat > $J/cursor/Kalman1D.kt << 'EOF'
-package com.toolmousepcm.cursor
-
-class Kalman1D(private val q: Float, private val r: Float) {
-    private var x = 0f
-    private var p = 1f
-    private var init = false
-
-    fun update(m: Float): Float {
-        if (!init) { x = m; init = true; return x }
-        p += q
-        val k = p / (p + r)
-        x += k * (m - x)
-        p *= (1f - k)
-        return x
-    }
-}
-EOF
-
-cat > $J/cursor/CursorStabilizer.kt << 'EOF'
-package com.toolmousepcm.cursor
-
-import kotlin.math.hypot
-
-class CursorStabilizer {
-    var smoothingFactor: Float = 0.35f
-    var deadzoneRadius: Float = 3f
-    var snapToCenter: Boolean = true
-    var snapStrength: Float = 0.7f
-    var centerX: Float = 0f
-    var centerY: Float = 0f
-
-    private var lastX = 0f
-    private var lastY = 0f
-    private var isDown = false
-    private val kfX = Kalman1D(0.05f, 0.8f)
-    private val kfY = Kalman1D(0.05f, 0.8f)
-
-    fun setCenter(x: Float, y: Float) { centerX = x; centerY = y }
-
-    fun onDown(x: Float, y: Float) {
-        isDown = true
-        lastX = x; lastY = y
-        kfX.update(x); kfY.update(y)
-    }
-
-    fun onUp() { isDown = false }
-
-    fun onMove(rawX: Float, rawY: Float): Pair<Float, Float> {
-        var x = kfX.update(rawX)
-        var y = kfY.update(rawY)
-        if (!isDown && hypot(x - lastX, y - lastY) < deadzoneRadius) {
-            return lastX to lastY
-        }
-        if (isDown && snapToCenter) {
-            x = x * (1f - snapStrength) + centerX * snapStrength
-            y = y * (1f - snapStrength) + centerY * snapStrength
-        }
-        lastX = x; lastY = y
-        return x to y
-    }
-}
-EOF
-
-cat > $J/otg/OtgMonitor.kt << 'EOF'
-package com.toolmousepcm.otg
-
-import android.content.Context
-import android.hardware.input.InputManager
-import android.view.InputDevice
-
-class OtgMonitor(private val context: Context) {
-    private val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
-
-    fun attachedMice(): List<InputDevice> =
-        im.inputDeviceIds.toList()
-            .mapNotNull { im.getInputDevice(it) }
-            .filter { (it.sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE }
-
-    fun hasOtgMouse(): Boolean = attachedMice().isNotEmpty()
-
-    fun register(onChange: (Boolean) -> Unit) {
-        im.registerInputDeviceListener(object : InputManager.InputDeviceListener {
-            override fun onInputDeviceAdded(deviceId: Int) = onChange(hasOtgMouse())
-            override fun onInputDeviceRemoved(deviceId: Int) = onChange(hasOtgMouse())
-            override fun onInputDeviceChanged(deviceId: Int) = onChange(hasOtgMouse())
-        }, null)
     }
 }
 EOF
@@ -296,35 +188,188 @@ object ShizukuHelper {
 }
 EOF
 
-cat > $J/service/MouseAccessibilityService.kt << 'EOF'
+cat > $J/service/FloatingService.kt << 'EOF'
 package com.toolmousepcm.service
 
-import android.accessibilityservice.AccessibilityService
-import android.view.accessibility.AccessibilityEvent
-import com.toolmousepcm.cursor.CursorStabilizer
+import android.app.Service
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.IBinder
+import android.view.*
+import android.widget.*
+import androidx.core.app.NotificationCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
 
-class MouseAccessibilityService : AccessibilityService() {
-    val stabilizer = CursorStabilizer()
+class FloatingService : Service() {
+    private lateinit var wm: WindowManager
+    private var bubble: View? = null
+    private var editor: FrameLayout? = null
+    private var selected: TextView? = null
+    private val prefs by lazy { getSharedPreferences("map", MODE_PRIVATE) }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
+    override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-        val dm = resources.displayMetrics
-        stabilizer.setCenter(dm.widthPixels / 2f, dm.heightPixels / 2f)
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        startForeground(1, NotificationCompat.Builder(this, "tpc")
+            .setContentTitle("Tool Mouse Pro")
+            .setContentText("Trình đặt phím đang chạy • Người tạo: Hezpor")
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .build())
+        showBubble()
+    }
+
+    private fun round(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        setCornerRadius(200f)
+        setStroke(4, 0xFF00E5FF.toInt())
+    }
+
+    private fun chip(t: String, color: Int) = TextView(this).apply {
+        text = t
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = round(color)
+        setPadding(24, 16, 24, 16)
+    }
+
+    private fun params(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(
+        w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    // Kéo thả; chạm nhẹ thì gọi tap
+    private fun drag(v: View, pos: () -> Pair<Float, Float>, move: (Float, Float) -> Unit, tap: () -> Unit) {
+        var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val p = pos()
+                    sx = e.rawX; sy = e.rawY
+                    dx = p.first - sx; dy = p.second - sy
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - sx) > 10 || abs(e.rawY - sy) > 10) moved = true
+                    if (moved) move(e.rawX + dx, e.rawY + dy)
+                }
+                MotionEvent.ACTION_UP -> if (!moved) tap()
+            }
+            true
+        }
+    }
+
+    private fun showBubble() {
+        val v = chip("⌨", 0xCC222222.toInt())
+        val lp = params(-2, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE).apply { x = 40; y = 200 }
+        drag(v, { lp.x.toFloat() to lp.y.toFloat() }, { x, y ->
+            lp.x = x.toInt(); lp.y = y.toInt()
+            wm.updateViewLayout(v, lp)
+        }) { openEditor() }
+        wm.addView(v, lp)
+        bubble = v
+    }
+
+    private fun addKey(root: FrameLayout, type: String, name: String, x: Float, y: Float, size: Int = 0) {
+        val d = if (size > 0) size else if (type == "joy") 260 else 130
+        val v = chip(name, 0x88006978.toInt())
+        v.tag = type
+        root.addView(v, FrameLayout.LayoutParams(d, d))
+        v.x = x; v.y = y
+        drag(v, { v.x to v.y }, { nx, ny -> v.x = nx; v.y = ny }) {
+            selected?.background = round(0x88006978.toInt())
+            selected = v
+            v.background = round(0xCCFF2D75.toInt())
+        }
+    }
+
+    private fun openEditor() {
+        bubble?.let { wm.removeView(it) }
+        bubble = null
+        val root = object : FrameLayout(this) {
+            // Chọn một nút rồi bấm phím trên bàn phím để gán
+            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+                if (e.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (e.action == KeyEvent.ACTION_UP) closeEditor()
+                    return true
+                }
+                val s = selected ?: return false
+                if (e.action == KeyEvent.ACTION_DOWN && s.tag == "key")
+                    s.text = KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_")
+                return true
+            }
+        }
+        root.setBackgroundColor(0x55000000)
+
+        val bar = LinearLayout(this)
+        fun tool(t: String, action: () -> Unit) {
+            val b = chip(t, 0xEE222222.toInt())
+            b.setOnClickListener { action() }
+            bar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 12 })
+        }
+        tool("+ Phím") { addKey(root, "key", "?", 500f, 300f) }
+        tool("+ WASD") { addKey(root, "joy", "W\nA  S  D", 200f, 500f) }
+        tool("+ Chuột trái") { addKey(root, "mouse", "LMB", 900f, 400f) }
+        tool("+ Tâm ngắm") { addKey(root, "aim", "◎", 800f, 300f) }
+        tool("+ Chuột phải") { addKey(root, "mouse", "RMB", 1000f, 250f) }
+        tool("+ Nhảy") { addKey(root, "key", "SPACE", 1100f, 550f) }
+        fun resize(step: Int) {
+            val v = selected ?: return
+            val p = v.layoutParams
+            p.width = (p.width + step).coerceIn(80, 420)
+            p.height = p.width
+            v.layoutParams = p
+        }
+        tool("To +") { resize(20) }
+        tool("Nhỏ −") { resize(-20) }
+        tool("Xóa nút") {
+            selected?.let { root.removeView(it) }
+            selected = null
+        }
+        tool("Lưu & đóng") { closeEditor() }
+        val scroll = HorizontalScrollView(this)
+        scroll.setPadding(24, 24, 24, 24)
+        scroll.addView(bar)
+        root.addView(scroll, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+
+        runCatching {
+            val a = JSONArray(prefs.getString("keys", "[]"))
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                addKey(root, o.getString("t"), o.getString("n"),
+                    o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.optInt("s"))
+            }
+        }
+        wm.addView(root, params(-1, -1, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN))
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        editor = root
+    }
+
+    private fun closeEditor() {
+        val root = editor ?: return
+        val a = JSONArray()
+        for (i in 0 until root.childCount) {
+            val v = root.getChildAt(i) as? TextView ?: continue
+            a.put(JSONObject().put("t", v.tag).put("n", v.text.toString())
+                .put("s", v.layoutParams.width).put("x", v.x.toDouble()).put("y", v.y.toDouble()))
+        }
+        prefs.edit().putString("keys", a.toString()).apply()
+        wm.removeView(root)
+        editor = null
+        selected = null
+        showBubble()
     }
 
     override fun onDestroy() {
-        instance = null
+        bubble?.let { wm.removeView(it) }
+        editor?.let { wm.removeView(it) }
         super.onDestroy()
-    }
-
-    companion object {
-        @Volatile
-        var instance: MouseAccessibilityService? = null
-            private set
     }
 }
 EOF
@@ -345,16 +390,16 @@ import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
-import com.toolmousepcm.otg.OtgMonitor
+import androidx.core.content.ContextCompat
 import com.toolmousepcm.permission.ShizukuHelper
-import com.toolmousepcm.service.MouseAccessibilityService
+import com.toolmousepcm.service.FloatingService
 import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var status: TextView
-    private lateinit var swAccess: SwitchCompat
     private lateinit var swShizuku: SwitchCompat
+    private lateinit var swNotify: SwitchCompat
+    private lateinit var swOverlay: SwitchCompat
     private var video: VideoView? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
@@ -364,9 +409,10 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun box(color: Int) = GradientDrawable().apply {
-        setColor(color)
-        setCornerRadius(dp(14).toFloat())
-        setStroke(dp(1), 0x66FFFFFF)
+        orientation = GradientDrawable.Orientation.LEFT_RIGHT
+        colors = intArrayOf(color, 0x44007C91)
+        setCornerRadius(dp(18).toFloat())
+        setStroke(dp(1), 0xAA00E5FF.toInt())
     }
 
     private fun label(t: String, size: Float) = TextView(this).apply {
@@ -395,39 +441,43 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val accessPage = column()
-        swAccess = toggle(accessPage, "Bật Accessibility") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        val permPage = column()
+        swShizuku = toggle(permPage, "Quyền Shizuku") {
+            if (!ShizukuHelper.isAlive()) toast("Mở app Shizuku và khởi động service trước")
+            else if (!ShizukuHelper.hasPermission()) ShizukuHelper.requestPermission()
             refreshStatus()
         }
-        val shizukuPage = column()
-        swShizuku = toggle(shizukuPage, "Xin quyền Shizuku") {
-            if (!ShizukuHelper.isAlive()) toast("Mở app Shizuku và khởi động service trước")
-            else if (ShizukuHelper.hasPermission()) toast("Đã có quyền ✔")
-            else ShizukuHelper.requestPermission()
+        swNotify = toggle(permPage, "Quyền thông báo") {
+            if (Build.VERSION.SDK_INT >= 33 && !notifyOk())
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            refreshStatus()
+        }
+        swOverlay = toggle(permPage, "Quyền xuất hiện trên cùng") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")))
             refreshStatus()
         }
 
-        // Trang 3: Trạng thái
-        val statusPage = column()
-        status = label("", 14f).apply {
-            background = box(0x88000000.toInt())
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-        }
-        statusPage.addView(status, gap())
-        statusPage.addView(Button(this).apply {
-            text = "Làm mới trạng thái"
+        val keyPage = column()
+        fun action(t: String, run: () -> Unit) = keyPage.addView(Button(this).apply {
+            text = t
             setTextColor(Color.WHITE)
             background = box(0x88000000.toInt())
-            setOnClickListener { refreshStatus() }
-        })
+            setOnClickListener { run() }
+        }, gap())
+        action("Bật trình đặt phím") {
+            if (!Settings.canDrawOverlays(this)) toast("Chưa có quyền xuất hiện trên cùng")
+            else ContextCompat.startForegroundService(this, Intent(this, FloatingService::class.java))
+        }
+        action("Tắt trình đặt phím") { stopService(Intent(this, FloatingService::class.java)) }
 
-        // Trang 4: Cài đặt
-        val setPage = column()
-        setPage.addView(label("Thông báo: Người tạo ra app: Hezpor", 16f))
+        val infoPage = column()
+        infoPage.addView(label("Thông báo: Người tạo ra app: Hezpor", 16f))
 
-        val pages = listOf(accessPage, shizukuPage, statusPage, setPage)
-        val names = listOf("♿ Accessibility", "🔑 Shizuku", "📊 Trạng thái", "ℹ Thông tin")
+        val pages = listOf(permPage, keyPage, infoPage)
+        val names = listOf("🔑 Quyền", "⌨ Đặt phím", "ℹ Thông tin")
         val content = FrameLayout(this)
         pages.forEach { content.addView(it) }
 
@@ -439,7 +489,8 @@ class MainActivity : AppCompatActivity() {
             background = box(Color.WHITE)
             clipToOutline = true
         }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        menu.addView(label("Tool Mouse Pro\nby Hezpor", 14f).apply {
+        menu.addView(label("TOOL MOUSE PRO\nby Hezpor", 14f).apply {
+            setShadowLayer(16f, 0f, 0f, 0xFF00E5FF.toInt())
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(10))
         })
@@ -448,7 +499,7 @@ class MainActivity : AppCompatActivity() {
         fun show(index: Int) {
             pages.forEachIndexed { n, p -> p.visibility = if (n == index) View.VISIBLE else View.GONE }
             tabs.forEachIndexed { n, t ->
-                t.background = box(if (n == index) 0xCC5A6B8C.toInt() else 0x77000000)
+                t.background = box(if (n == index) 0xEE007C91.toInt() else 0x77000000)
             }
         }
         names.forEachIndexed { n, name ->
@@ -468,7 +519,6 @@ class MainActivity : AppCompatActivity() {
         panel.addView(ScrollView(this).apply { addView(menu) }, LinearLayout.LayoutParams(dp(170), -1))
         panel.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(0, -1, 1f))
 
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
         val root = FrameLayout(this)
         val videoId = resources.getIdentifier("bg", "raw", packageName)
         if (videoId != 0) {
@@ -478,6 +528,11 @@ class MainActivity : AppCompatActivity() {
             vv.setOnPreparedListener { mp ->
                 mp.isLooping = true
                 mp.setVolume(1f, 1f)
+                vv.post {
+                    val s = maxOf(root.width.toFloat() / vv.width, root.height.toFloat() / vv.height)
+                    vv.scaleX = s
+                    vv.scaleY = s
+                }
                 vv.start()
             }
             root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -495,17 +550,18 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
     }
 
+    private fun notifyOk() =
+        androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        refreshStatus()
+    }
+
     private fun refreshStatus() {
-        swAccess.isChecked = MouseAccessibilityService.instance != null
         swShizuku.isChecked = ShizukuHelper.hasPermission()
-        val otg = OtgMonitor(this)
-        val sb = StringBuilder()
-        sb.appendLine("Accessibility: " + if (MouseAccessibilityService.instance != null) "✔" else "✘")
-        sb.appendLine("Shizuku alive: " + ShizukuHelper.isAlive())
-        sb.appendLine("Shizuku perm: " + ShizukuHelper.hasPermission())
-        sb.appendLine("OTG mouse: " + if (otg.hasOtgMouse()) "✔" else "✘")
-        sb.appendLine("Android: " + Build.VERSION.SDK_INT)
-        status.text = sb
+        swNotify.isChecked = notifyOk()
+        swOverlay.isChecked = Settings.canDrawOverlays(this)
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
