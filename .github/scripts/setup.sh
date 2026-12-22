@@ -1092,7 +1092,7 @@ class FloatingService : Service() {
         seek.progress = start.coerceIn(min, max) - min
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                text.text = "$title: ${                text.text = "$title: ${p + min}"; onChange(p + min)
+                text.text = "$title: ${p + min}"; onChange(p + min)
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) {}
