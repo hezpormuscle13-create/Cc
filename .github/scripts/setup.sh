@@ -174,6 +174,22 @@ cat > $R/drawable/chip_bg.xml << 'EOF'
 </shape>
 EOF
 
+cat > $R/drawable/joy_bg.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#440A2030"/>
+    <stroke android:width="1dp" android:color="#881EA7FF"/>
+</shape>
+EOF
+
+cat > $R/drawable/joy_selected.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#551E6BFF"/>
+    <stroke android:width="2dp" android:color="#CC1EA7FF"/>
+</shape>
+EOF
+
 cat > $R/drawable/chip_selected.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
@@ -1511,7 +1527,7 @@ class FloatingService : Service() {
         if (k.type == "free") k.name = "MOUSE"
         val v = label(k.name)
         v.gravity = Gravity.CENTER
-        v.background = getDrawable(R.drawable.chip_bg)
+        v.background = getDrawable(if (k.type == "joy") R.drawable.joy_bg else R.drawable.chip_bg)
         v.tag = k
         v.x = k.x; v.y = k.y
         root.addView(v, FrameLayout.LayoutParams(k.size, k.size))
@@ -1527,10 +1543,14 @@ class FloatingService : Service() {
     }
 
     private fun select(v: TextView) {
-        selected?.background = getDrawable(R.drawable.chip_bg)
+        selected?.let {
+            val joy = (it.tag as KeyConfig).type == "joy"
+            it.background = getDrawable(if (joy) R.drawable.joy_bg else R.drawable.chip_bg)
+        }
         removeTools()
         selected = v
-        v.background = getDrawable(R.drawable.chip_selected)
+        v.background = getDrawable(
+            if ((v.tag as KeyConfig).type == "joy") R.drawable.joy_selected else R.drawable.chip_selected)
         val k = v.tag as KeyConfig
         val root = editor ?: return
         val tools = row(
