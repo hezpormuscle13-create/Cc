@@ -1092,8 +1092,7 @@ class FloatingService : Service() {
         seek.progress = start.coerceIn(min, max) - min
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                text.text = "$title: ${
-                                text.text = "$title: ${p + min}"; onChange(p + min)
+                text.text = "$title: ${                text.text = "$title: ${p + min}"; onChange(p + min)
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) {}
@@ -2026,8 +2025,9 @@ QGQ1iqwIhTWBpPciG6C5Rt8FSb14R0beBWcqiCAzQ4yOQxBVaQLLs6BJg0h7haHeOzJNjBKJBMDA
 CGO6Hc6phhFCgQYa7otGq7/ecawTbcmdk4wM41LaScwkrcpS68fx5LNi2qjidjir08yMt+igGJ+4
 yzDEikL9yF6FUZPM/+ijUNSYt3UZHgEb9h1HZYTG+gEdydHgSJ8jljpt6UdQWmGCuYNFU2lCYKYm
 FdeDrUa0LVWmiEkyMXFEbEJXI5obBh9xrkKNO31LmTBRMmYXApr49au4OZpd/wEw6rw196pxMiCQ
-eRNrwPKMNcZw8D/hQp14kLKWNqGk4sRJaMKtJ7FRQ+BekPgSde51KXDEZA2eHaHUBvR
-base64 -d > $R/drawable-nodpi/fox.webp << 'EOF'
+eRNrwPKMNcZw8D/hQp14kLKWNqGk4sRJaMKtJ7FRQ+BekPgSde51KXDEZA2eHaHUBvRmkdir -p "$R/drawable-nodpi"
+
+base64 -d > "$R/drawable-nodpi/fox.webp" << 'EOF'
 UklGRvItAABXRUJQVlA4WAoAAAAQAAAAvwAAvwAAQUxQSM4UAAAN8IZtkyK3+f/dVd0DC1qDbIfj
 sMPM8DAzMzMzf5iZmfnzMDM/Tx5mxnBiCliSBbsz011VLyStVjPreR0RE4ApTIZ2T0rWhoh0QqxP
 je9ibUFmZJMhO+bVv79I1nLI8O4v/6UXm8zy+U/7bS8th/UpuPbmPyeyCRjK9PXf+ayTdmO4Ydfg
@@ -2237,6 +2237,7 @@ e5BmsmqcvGwtPjtbjFmBhEVc3SZzHCCZIAYBbeQdIrI2DhIS735MY9HZfSVJc46kIScLOAIVO0Du
 lWho/SefPHpKfUycykrpF3wQfRtcUrkAAAAAAA==
 EOF
 
-rm -f $J/macro/Macro.kt $J/macro/MacroRunner.kt $J/GameActivity.kt $J/MacroActivity.kt \
-      $J/service/TouchAccessibility.kt $R/xml/accessibility_service_config.xml
+rm -f "$J/macro/Macro.kt" "$J/macro/MacroRunner.kt" "$J/GameActivity.kt" "$J/MacroActivity.kt" \
+      "$J/service/TouchAccessibility.kt" "$R/xml/accessibility_service_config.xml"
+
 echo "✅ Xong v10 — Anti-Ban GG Mouse Pro edition!"
