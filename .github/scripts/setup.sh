@@ -2220,3 +2220,91 @@ EOF
 rm -f $J/macro/Macro.kt $J/macro/MacroRunner.kt $J/GameActivity.kt $J/MacroActivity.kt \
       $J/service/TouchAccessibility.kt $R/xml/accessibility_service_config.xml
 echo "✅ Xong v10 — Anti-Ban GG Mouse Pro edition!"
+
+
+# ============ CHỨC NĂNG THÊM ============
+# Chạy SAU script v10
+set -euo pipefail
+J=app/src/main/java/com/toolmousepcm
+
+cat > $J/ToolPages.kt << 'EOF'
+package com.toolmousepcm
+
+import android.app.AlertDialog
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.toolmousepcm.data.GameStore
+import com.toolmousepcm.permission.ShizukuHelper
+import com.toolmousepcm.service.InputHelper
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
+private val ui = Handler(Looper.getMainLooper())
+private var revert: Runnable? = null
+
+private fun AppCompatActivity.say(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+private fun AppCompatActivity.sh(cmd: String, done: String = "Đã áp dụng") {
+    if (!ShizukuHelper.hasPermission()) { say("Cần cấp quyền Shizuku"); return }
+    val app = applicationContext
+    thread {
+        val out = InputHelper.output("{ $cmd ; } 2>&1")?.trim()
+        ui.post {
+            val msg = if (out == null) "Lệnh lỗi" else if (out.isEmpty()) done else out.take(200)
+            Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+private fun LinearLayout.title(t: String) = addView(TextView(context).apply {
+    text = t; textSize = 15f; setTextColor(0xFF1EA7FF.toInt()); setPadding(0, 24, 0, 8)
+})
+
+private fun LinearLayout.btn(t: String, f: () -> Unit) = addView(Button(context).apply {
+    text = t; setOnClickListener { f() }
+})
+
+private fun LinearLayout.line(vararg items: Pair<String, () -> Unit>) =
+    addView(LinearLayout(context).apply {
+        items.forEach { (t, f) ->
+            addView(Button(context).apply { text = t; setOnClickListener { f() } },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    })
+
+private fun LinearLayout.input(h: String) = EditText(context).apply {
+    hint = h; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+    imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+}.also { addView(it) }
+
+private fun AppCompatActivity.page(f: LinearLayout.() -> Unit) =
+    LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; f() }
+
+private fun hz(v: Int) =
+    "settings put system peak_refresh_rate $v.0; settings put system min_refresh_rate $v.0"
+private const val HZ_AUTO =
+    "settings delete system peak_refresh_rate; settings delete system min_refresh_rate"
+
+private fun anim(v: String) = listOf("window_animation_scale", "transition_animation_scale",
+    "animator_duration_scale").joinToString("; ") { "settings put global $it $v" }
+
+private const val BOOST = "cmd power set-fixed-performance-mode-enabled true"
+private const val NORMAL = "cmd power set-fixed-performance-mode-enabled false"
+
+private fun AppCompatActivity.perfPage() = page {
+    title("OPTIMIZER")
+    btn("🚀 KÍCH HOẠT") { sh("$BOOST; ${anim("0.5")}; am kill-all") }
+    btn("↩ Mặc định (tắt hết)") {
+        sh("$NORMAL; ${anim("1")}; $HZ_AUTO; service call SurfaceFlinger 1008 i32 0 >/dev/null; cmd thermalservice reset")
+    }
+    title("TẦN SỐ QUÉT (Hz)")
+    line("60" to { sh(hz(60)) }, "90" to { sh(hz(90)) }, "120" to { sh(hz(120)) }, "144" to { sh(hz(144)) })
+    btn("Tự động") { sh(HZ_AUTO) }
+    title("HIỆU NĂNG (máy sẽ nóng hơn)")
+    line("High Perf BẬT" to { sh(BOOST) }, "TẮT" to { sh(NORMAL) })
+    line("Ép GPU BẬT" to { sh("service call SurfaceFlinger 1008 i32 1 >/dev/null") },
+        "TẮT" to { sh("service call SurfaceFlinger 1008 i32 0 >/dev/
