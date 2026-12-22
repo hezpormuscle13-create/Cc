@@ -364,6 +364,8 @@ class FloatingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    companion object { var running = false }
+
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -373,6 +375,7 @@ class FloatingService : Service() {
                 button?.text = if (has) "OTG ✔" else "OTG ✘"
             }
         }
+        running = true
         startForeground(1, buildNotification())
         addFloatingButton()
     }
@@ -428,7 +431,9 @@ class FloatingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        running = false
         button?.let { wm.removeView(it) }
+        button = null
     }
 }
 EOF
@@ -438,14 +443,17 @@ package com.toolmousepcm
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import com.toolmousepcm.otg.OtgMonitor
 import com.toolmousepcm.permission.ShizukuHelper
@@ -456,64 +464,143 @@ import rikka.shizuku.Shizuku
 class MainActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
+    private lateinit var swOverlay: SwitchCompat
+    private lateinit var swAccess: SwitchCompat
+    private lateinit var swShizuku: SwitchCompat
+    private lateinit var swFloat: SwitchCompat
     private var video: VideoView? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
         if (code == ShizukuHelper.REQ_CODE) refreshStatus()
     }
 
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun box(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        setCornerRadius(dp(14).toFloat())
+        setStroke(dp(1), 0x66FFFFFF)
+    }
+
+    private fun label(t: String, size: Float) = TextView(this).apply {
+        text = t
+        textSize = size
+        setTextColor(Color.WHITE)
+    }
+
+    private fun gap() = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun toggle(parent: LinearLayout, t: String, action: (Boolean) -> Unit): SwitchCompat {
+        val s = SwitchCompat(this).apply {
+            text = t
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = box(0x88000000.toInt())
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        s.setOnClickListener { action(s.isChecked) }
+        parent.addView(s, gap())
+        return s
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
-            setBackgroundColor(0x66000000)
-        }
-
-        val avatarId = resources.getIdentifier("avatar", "drawable", packageName)
-        if (avatarId != 0) layout.addView(ImageView(this).apply {
-            setImageResource(avatarId)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            layoutParams = LinearLayout.LayoutParams(200, 200)
-        })
-        layout.addView(TextView(this).apply {
-            text = "Tool Mouse Pro\nThông báo: Người tạo ra app: Hezpor"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, 16, 0, 16)
-        })
-
-        status = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 32)
-        }
-        layout.addView(status)
-
-        layout.addView(makeBtn("1. Cấp quyền Overlay") {
+        // Trang 1: Quyền
+        val permPage = column()
+        swOverlay = toggle(permPage, "1. Cấp quyền Overlay") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")))
-        })
-        layout.addView(makeBtn("2. Bật Accessibility") {
+            refreshStatus()
+        }
+        swAccess = toggle(permPage, "2. Bật Accessibility") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-        layout.addView(makeBtn("3. Xin quyền Shizuku") {
+            refreshStatus()
+        }
+        swShizuku = toggle(permPage, "3. Xin quyền Shizuku") {
             if (!ShizukuHelper.isAlive()) toast("Mở app Shizuku và khởi động service trước")
             else if (ShizukuHelper.hasPermission()) toast("Đã có quyền ✔")
             else ShizukuHelper.requestPermission()
-        })
-        layout.addView(makeBtn("4. Bật Overlay nổi") {
-            if (!Settings.canDrawOverlays(this)) toast("Chưa có quyền Overlay")
-            else {
-                ContextCompat.startForegroundService(this, Intent(this, FloatingService::class.java))
+            refreshStatus()
+        }
+
+        // Trang 2: Overlay
+        val floatPage = column()
+        swFloat = toggle(floatPage, "4. Bật Overlay nổi") { on ->
+            val i = Intent(this, FloatingService::class.java)
+            if (!on) stopService(i)
+            else if (!Settings.canDrawOverlays(this)) {
+                swFloat.isChecked = false
+                toast("Chưa có quyền Overlay")
+            } else {
+                ContextCompat.startForegroundService(this, i)
                 toast("Đã bật overlay")
             }
+        }
+
+        // Trang 3: Trạng thái
+        val statusPage = column()
+        status = label("", 14f).apply {
+            background = box(0x88000000.toInt())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        statusPage.addView(status, gap())
+        statusPage.addView(Button(this).apply {
+            text = "5. Làm mới trạng thái"
+            setTextColor(Color.WHITE)
+            background = box(0x88000000.toInt())
+            setOnClickListener { refreshStatus() }
         })
-        layout.addView(makeBtn("5. Làm mới trạng thái") { refreshStatus() })
+
+        // Trang 4: Cài đặt
+        val setPage = column()
+        setPage.addView(label("Thông báo: Người tạo ra app: Hezpor", 16f))
+
+        val pages = listOf(permPage, floatPage, statusPage, setPage)
+        val names = listOf("🔑 Quyền", "🖱 Overlay", "📊 Trạng thái", "ℹ Thông tin")
+        val content = FrameLayout(this)
+        pages.forEach { content.addView(it) }
+
+        val menu = column().apply { setPadding(0, 0, dp(12), 0) }
+        val avatarId = resources.getIdentifier("avatar", "drawable", packageName)
+        if (avatarId != 0) menu.addView(ImageView(this).apply {
+            setImageResource(avatarId)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = box(Color.WHITE)
+            clipToOutline = true
+        }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        menu.addView(label("Tool Mouse Pro\nby Hezpor", 14f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(10))
+        })
+
+        val tabs = mutableListOf<TextView>()
+        fun show(index: Int) {
+            pages.forEachIndexed { n, p -> p.visibility = if (n == index) View.VISIBLE else View.GONE }
+            tabs.forEachIndexed { n, t ->
+                t.background = box(if (n == index) 0xCC5A6B8C.toInt() else 0x77000000)
+            }
+        }
+        names.forEachIndexed { n, name ->
+            val tab = label(name, 15f).apply {
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                setOnClickListener { show(n) }
+            }
+            tabs.add(tab)
+            menu.addView(tab, gap())
+        }
+        show(0)
+
+        val panel = LinearLayout(this).apply {
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setBackgroundColor(0x33000000)
+        }
+        panel.addView(ScrollView(this).apply { addView(menu) }, LinearLayout.LayoutParams(dp(170), -1))
+        panel.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(0, -1, 1f))
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
         val videoId = resources.getIdentifier("bg", "raw", packageName)
         if (videoId != 0) {
             val vv = VideoView(this)
@@ -532,25 +619,26 @@ class MainActivity : AppCompatActivity() {
             root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             video = vv
         }
-        root.addView(ScrollView(this).apply { addView(layout) })
+        root.addView(panel)
         setContentView(root)
 
         if (Build.VERSION.SDK_INT >= 33)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
 
         runCatching { Shizuku.addRequestPermissionResultListener(listener) }
-        refreshStatus()
     }
 
     override fun onResume() {
         super.onResume()
         video?.start()
+        refreshStatus()
     }
 
-    private fun makeBtn(label: String, action: () -> Unit) =
-        Button(this).apply { text = label; setOnClickListener { action() } }
-
     private fun refreshStatus() {
+        swOverlay.isChecked = Settings.canDrawOverlays(this)
+        swAccess.isChecked = MouseAccessibilityService.instance != null
+        swShizuku.isChecked = ShizukuHelper.hasPermission()
+        swFloat.isChecked = FloatingService.running
         val otg = OtgMonitor(this)
         val sb = StringBuilder()
         sb.appendLine("Overlay: " + if (Settings.canDrawOverlays(this)) "✔" else "✘")
@@ -571,21 +659,19 @@ class MainActivity : AppCompatActivity() {
 }
 EOF
 
-# Video nền và avatar: lấy file .mp4 và ảnh đầu tiên ở gốc repo hoặc media/
-shopt -s nullglob nocaseglob
-VIDS=(*.mp4 media/*.mp4)
-IMGS=(*.jpg *.jpeg *.png media/*.jpg media/*.jpeg media/*.png)
-shopt -u nullglob nocaseglob
-if [ ${#VIDS[@]} -gt 0 ]; then cp "${VIDS[0]}" $R/raw/bg.mp4; else echo "::warning::Thiếu video .mp4"; fi
-ICON=""
-if [ ${#IMGS[@]} -gt 0 ]; then ICON="${IMGS[0]}"; fi
-if [ -n "$ICON" ]; then
-  if head -c 4 "$ICON" | grep -q PNG; then EXT=png; else EXT=jpg; fi
-  cp "$ICON" $R/drawable-nodpi/avatar.$EXT
-  sed -i 's#@android:drawable/ic_menu_myplaces#@drawable/avatar#' app/src/main/AndroidManifest.xml
-else
-  echo "::warning::Thiếu ảnh avatar trong media/"
+# Ảnh -> avatar (icon app), video -> nền có tiếng. Tìm ở mọi thư mục trong repo.
+VID=$(find . -path ./app -prune -o -path ./.git -prune -o -type f -iname '*.mp4' -print | sort | head -n 1)
+IMG=$(find . -path ./app -prune -o -path ./.git -prune -o -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) -print | sort | head -n 1)
+if [ -z "$VID" ] || [ -z "$IMG" ]; then
+  echo "::error::Chưa thấy video .mp4 hoặc ảnh trong repo. Hãy Upload files rồi Commit."
+  exit 1
 fi
+echo "Video: $VID | Avatar: $IMG"
+cp "$VID" $R/raw/bg.mp4
+if head -c 4 "$IMG" | grep -q PNG; then EXT=png; else EXT=jpg; fi
+rm -f $R/drawable-nodpi/avatar.*
+cp "$IMG" $R/drawable-nodpi/avatar.$EXT
+sed -i 's#@android:drawable/ic_menu_myplaces#@drawable/avatar#' app/src/main/AndroidManifest.xml
 
 echo "✅ All project files generated successfully"
 ls -R app/src/main || true
