@@ -43,7 +43,7 @@ android {
     defaultConfig {
         applicationId = "com.toolmousepcm"
         minSdk = 24; targetSdk = 34
-        versionCode = 6; versionName = "6.0"
+        versionCode = 8; versionName = "8.0"
     }
     buildTypes { release { isMinifyEnabled = false }; debug { isMinifyEnabled = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -58,6 +58,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
 }
 EOF
 
@@ -246,10 +247,12 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        if (Build.VERSION.SDK_INT >= 28) HiddenApiBypass.addHiddenApiExemptions("")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel("tpc", "Tool Mouse Pro", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
@@ -520,7 +523,7 @@ class CursorOverlay(private val ctx: Context) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 300; y = 300 }
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 300; y = 300; alpha = 0.8f }
         wm.addView(v, lp); view = v
     }
     fun hide() { view?.let { runCatching { wm.removeView(it) } }; view = null }
@@ -539,11 +542,12 @@ EOF
 cat > $J/service/InputHelper.kt << 'EOF'
 package com.toolmousepcm.service
 
+import android.os.SystemClock
 import com.toolmousepcm.permission.ShizukuHelper
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
-// Chạm/vuốt qua Shizuku (lệnh "input"), không cần dịch vụ trợ năng
+// Chạm/vuốt và lệnh shell qua Shizuku, không cần dịch vụ trợ năng
 object InputHelper {
     private val io = Executors.newSingleThreadExecutor()
 
@@ -558,11 +562,383 @@ object InputHelper {
         }.getOrDefault(false)
     }
 
+    fun output(command: String): String? {
+        if (!ShizukuHelper.hasPermission()) return null
+        return runCatching {
+            val m = Shizuku::class.java.getDeclaredMethod(
+                "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+            m.isAccessible = true
+            val p = m.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+            val text = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            text
+        }.getOrNull()
+    }
+
+    // Dùng chung TouchInjector để macro không huỷ ngón tay đang giữ
     fun swipeNow(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) {
-        exec("input", "swipe", "$x1", "$y1", "$x2", "$y2", "$ms")
+        val id = 14
+        TouchInjector.down(id, x1.toFloat(), y1.toFloat())
+        val steps = (ms / 10).coerceAtLeast(1)
+        for (i in 1..steps) {
+            SystemClock.sleep((ms / steps).toLong())
+            val f = i / steps.toFloat()
+            TouchInjector.move(id, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f)
+        }
+        TouchInjector.up(id)
     }
     fun tapNow(x: Int, y: Int, ms: Int) = swipeNow(x, y, x, y, ms)
     fun tap(x: Int, y: Int, ms: Int) { io.execute { tapNow(x, y, ms) } }
+}
+EOF
+
+cat > $J/service/TouchInjector.kt << 'EOF'
+package com.toolmousepcm.service
+
+import android.os.IBinder
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.MotionEvent
+import com.toolmousepcm.permission.ShizukuHelper
+import rikka.shizuku.ShizukuBinderWrapper
+import rikka.shizuku.SystemServiceHelper
+import java.lang.reflect.Method
+
+// Bơm đa điểm chạm bằng quyền shell của Shizuku
+object TouchInjector {
+    private val points = LinkedHashMap<Int, Pair<Float, Float>>()
+    private var downTime = 0L
+    private var service: Any? = null
+    private var method: Method? = null
+
+    private fun connect(): Boolean {
+        if (!ShizukuHelper.hasPermission()) return false
+        if (service != null) return true
+        return runCatching {
+            val binder = ShizukuBinderWrapper(SystemServiceHelper.getSystemService("input"))
+            val s = Class.forName("android.hardware.input.IInputManager\$Stub")
+                .getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+            method = s.javaClass.getMethod("injectInputEvent",
+                InputEvent::class.java, Int::class.javaPrimitiveType)
+            service = s
+        }.isSuccess
+    }
+
+    @Synchronized fun down(id: Int, x: Float, y: Float) {
+        if (!connect()) return
+        if (points.containsKey(id)) up(id)
+        points[id] = x to y
+        if (points.size == 1) {
+            downTime = SystemClock.uptimeMillis()
+            send(MotionEvent.ACTION_DOWN)
+        } else send(MotionEvent.ACTION_POINTER_DOWN or
+            (points.keys.indexOf(id) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+    }
+
+    @Synchronized fun move(id: Int, x: Float, y: Float) {
+        if (!points.containsKey(id)) return
+        points[id] = x to y
+        send(MotionEvent.ACTION_MOVE)
+    }
+
+    @Synchronized fun up(id: Int) {
+        if (!points.containsKey(id)) return
+        send(if (points.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP or
+            (points.keys.indexOf(id) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
+        points.remove(id)
+    }
+
+    @Synchronized fun releaseAll() {
+        if (points.isNotEmpty()) send(MotionEvent.ACTION_CANCEL)
+        points.clear()
+    }
+
+    private fun send(action: Int) {
+        val props = points.keys.map { id ->
+            MotionEvent.PointerProperties().also { it.id = id; it.toolType = MotionEvent.TOOL_TYPE_FINGER }
+        }.toTypedArray()
+        val coords = points.values.map { p ->
+            MotionEvent.PointerCoords().also { it.x = p.first; it.y = p.second; it.pressure = 1f; it.size = 1f }
+        }.toTypedArray()
+        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, props.size,
+            props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        runCatching { method?.invoke(service, e, 0) }.onFailure { service = null }
+        e.recycle()
+    }
+}
+EOF
+
+cat > $J/service/InputEngine.kt << 'EOF'
+package com.toolmousepcm.service
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.*
+import com.toolmousepcm.data.GameStore
+import com.toolmousepcm.macro.Macro
+import com.toolmousepcm.macro.MacroRunner
+import com.toolmousepcm.macro.MacroStore
+import com.toolmousepcm.model.KeyConfig
+import kotlin.math.hypot
+
+// Nghe bàn phím + chuột (pointer capture) rồi đổi thành chạm trên màn hình game
+class InputEngine(
+    private val ctx: Context,
+    gameId: String,
+    private val onExit: () -> Unit
+) {
+    private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val h = Handler(Looper.getMainLooper())
+    private val prefs = ctx.getSharedPreferences("mouse", Context.MODE_PRIVATE)
+    private val keys = GameStore.mapping(ctx, gameId)
+    private val macros: Map<String, Macro> = MacroStore.list(ctx).associateBy { it.id }
+    private val screen = DisplayMetrics().also {
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(it)
+    }
+
+    private var view: View? = null
+    private var looking = true           // true: xoay góc nhìn, false: hiện chuột
+    private val held = HashSet<Int>()    // phím đang nhấn
+    private var buttons = 0
+
+    private var joyDown = false
+    private val toggled = HashSet<Int>()
+    private val repeats = HashMap<Int, Runnable>()
+
+    private var lookDown = false
+    private var lifting = false
+    private var lx = 0f; private var ly = 0f
+    private var pendingX = 0f; private var pendingY = 0f
+    private var readyAt = 0L
+    private var lastFlush = 0L
+    private var fast = false
+
+    private val flushTask = Runnable { flush() }
+    private val idleTask = Runnable { liftLook() }
+
+    fun start(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val v = object : View(ctx) {
+            override fun dispatchKeyEvent(e: KeyEvent) = onKey(e)
+            override fun onWindowFocusChanged(focus: Boolean) {
+                super.onWindowFocusChanged(focus)
+                if (focus) { if (looking) requestPointerCapture() } else reset()
+            }
+        }
+        v.isFocusable = true
+        v.isFocusableInTouchMode = true
+        v.setOnCapturedPointerListener { _, e -> onMouse(e); true }
+        val lp = WindowManager.LayoutParams(1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        wm.addView(v, lp)
+        v.requestFocus()
+        view = v
+        return true
+    }
+
+    fun stop() {
+        reset()
+        MacroRunner.stop()
+        view?.let {
+            if (Build.VERSION.SDK_INT >= 26) it.releasePointerCapture()
+            runCatching { wm.removeView(it) }
+        }
+        view = null
+    }
+
+    private fun reset() {
+        h.removeCallbacksAndMessages(null)
+        repeats.clear(); toggled.clear(); held.clear()
+        buttons = 0; joyDown = false
+        lookDown = false; lifting = false; fast = false
+        pendingX = 0f; pendingY = 0f
+        TouchInjector.releaseAll()
+    }
+
+    private fun onKey(e: KeyEvent): Boolean {
+        val code = e.keyCode
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (code == KeyEvent.KEYCODE_BACK) {
+            // chuột phải trên vài máy báo thành Back: bỏ qua
+            if (!e.isFromSource(InputDevice.SOURCE_MOUSE) && e.action == KeyEvent.ACTION_UP) h.post { onExit() }
+            return true
+        }
+        if (e.action == KeyEvent.ACTION_DOWN) { if (e.repeatCount == 0) press(code) }
+        else if (e.action == KeyEvent.ACTION_UP) release(code)
+        return true
+    }
+
+    private fun onMouse(e: MotionEvent) {
+        val state = e.buttonState
+        for ((bit, code) in listOf(MotionEvent.BUTTON_PRIMARY to -101,
+                MotionEvent.BUTTON_SECONDARY to -102, MotionEvent.BUTTON_TERTIARY to -103)) {
+            val now = state and bit != 0
+            val before = buttons and bit != 0
+            if (now && !before) press(code)
+            if (!now && before) release(code)
+        }
+        buttons = state
+        if (e.actionMasked != MotionEvent.ACTION_MOVE) return
+        var dx = e.x; var dy = e.y
+        for (i in 0 until e.historySize) { dx += e.getHistoricalX(i); dy += e.getHistoricalY(i) }
+        val s = if (fast) "2" else ""
+        val def = if (fast) 300 else 100
+        pendingX += dx * prefs.getInt("sx$s", def) / 100f
+        pendingY += dy * prefs.getInt("sy$s", def) / 100f
+        val hz = prefs.getInt("hz", 500)
+        val gap = if (hz == 0) 0L else (1000L / hz)
+        if (SystemClock.uptimeMillis() - lastFlush >= gap) flush()
+        else { h.removeCallbacks(flushTask); h.postDelayed(flushTask, gap) }
+    }
+
+    private fun press(code: Int) {
+        if (code == prefs.getInt("toggleKey", KeyEvent.KEYCODE_Y)) { toggleLook(); return }
+        if (!looking) return
+        held.add(code)
+        if (code == prefs.getInt("resetKey", -1)) liftLook()
+        if (code == prefs.getInt("sensKey", -1))
+            fast = if (prefs.getInt("sensMode", 0) == 0) true else !fast
+        if (macros.values.any { it.stopKey == code }) MacroRunner.stop()
+        updateJoy()
+        keys.forEachIndexed { i, k ->
+            if (k.keyCode != code) return@forEachIndexed
+            if (k.type == "macro") {
+                val m = macros[k.macroId] ?: return@forEachIndexed
+                if (m.trigger != "up") MacroRunner.run(m)
+            } else if (k.type == "key" || k.type == "mouse" || k.type == "aim") pressKey(i, k)
+        }
+    }
+
+    private fun release(code: Int) {
+        if (!held.remove(code)) return
+        if (code == prefs.getInt("sensKey", -1) && prefs.getInt("sensMode", 0) == 0) fast = false
+        updateJoy()
+        keys.forEachIndexed { i, k ->
+            if (k.keyCode != code) return@forEachIndexed
+            if (k.type == "macro") {
+                val m = macros[k.macroId] ?: return@forEachIndexed
+                if (m.trigger == "up" || m.trigger == "downup") MacroRunner.run(m)
+            } else {
+                when (k.opt.optInt("mode", 0)) {
+                    0 -> TouchInjector.up(pointer(i))
+                    2 -> { repeats.remove(i)?.let { h.removeCallbacks(it) }; TouchInjector.up(pointer(i)) }
+                }
+            }
+        }
+    }
+
+    private fun pointer(index: Int) = 2 + index % 12
+    private fun cx(k: KeyConfig) = k.x + k.size / 2f
+    private fun cy(k: KeyConfig) = k.y + k.size / 2f
+
+    private fun pressKey(i: Int, k: KeyConfig) {
+        val id = pointer(i)
+        val duration = k.opt.optInt("duration", 50).toLong()
+        when (k.opt.optInt("mode", 0)) {
+            0 -> TouchInjector.down(id, cx(k), cy(k))          // NHẤN: giữ theo phím
+            1 -> {                                              // CHẠM: một lần
+                TouchInjector.down(id, cx(k), cy(k))
+                h.postDelayed({ TouchInjector.up(id) }, duration)
+            }
+            2 -> {                                              // LIÊN TỤC
+                val interval = k.opt.optInt("interval", 50).toLong()
+                val task = object : Runnable {
+                    override fun run() {
+                        TouchInjector.down(id, cx(k), cy(k))
+                        h.postDelayed({ TouchInjector.up(id) }, duration)
+                        h.postDelayed(this, duration + interval)
+                    }
+                }
+                repeats[i] = task
+                task.run()
+            }
+            else ->                                             // GIỮ: bấm lần nữa để nhả
+                if (toggled.add(i)) TouchInjector.down(id, cx(k), cy(k))
+                else { toggled.remove(i); TouchInjector.up(id) }
+        }
+    }
+
+    private fun updateJoy() {
+        val k = keys.firstOrNull { it.type == "joy" } ?: return
+        val codes = if (k.opt.optInt("control", 0) == 0)
+            intArrayOf(KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D)
+        else intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+        var x = 0f; var y = 0f
+        if (codes[0] in held) y -= 1f
+        if (codes[1] in held) y += 1f
+        if (codes[2] in held) x -= 1f
+        if (codes[3] in held) x += 1f
+        if (x == 0f && y == 0f) {
+            if (joyDown) { TouchInjector.up(0); joyDown = false }
+            return
+        }
+        val r = k.opt.optInt("radius", 190) / hypot(x, y)
+        if (!joyDown) {
+            TouchInjector.down(0, cx(k), cy(k)); joyDown = true
+            h.postDelayed({ updateJoy() }, 16)
+        } else TouchInjector.move(0, cx(k) + x * r, cy(k) + y * r)
+    }
+
+    private fun flush() {
+        if (!looking || lifting || (pendingX == 0f && pendingY == 0f)) return
+        val now = SystemClock.uptimeMillis()
+        val minX = screen.widthPixels * 0.04f; val maxX = screen.widthPixels * 0.96f
+        val minY = screen.heightPixels * 0.04f; val maxY = screen.heightPixels * 0.96f
+        if (!lookDown) {
+            val anchor = keys.firstOrNull { it.type == "free" }
+            lx = (anchor?.let { cx(it) } ?: (screen.widthPixels * 0.7f)).coerceIn(minX, maxX)
+            ly = (anchor?.let { cy(it) } ?: (screen.heightPixels * 0.45f)).coerceIn(minY, maxY)
+            TouchInjector.down(1, lx, ly); lookDown = true
+            readyAt = now + prefs.getInt("pressDelay", 15)
+        }
+        if (now < readyAt) {
+            h.removeCallbacks(flushTask); h.postDelayed(flushTask, readyAt - now); return
+        }
+        val nx = (lx + pendingX).coerceIn(minX, maxX)
+        val ny = (ly + pendingY).coerceIn(minY, maxY)
+        val hitEdge = nx != lx + pendingX || ny != ly + pendingY
+        pendingX -= nx - lx; pendingY -= ny - ly
+        lx = nx; ly = ny
+        lastFlush = now
+        TouchInjector.move(1, lx, ly)
+        h.removeCallbacks(idleTask)
+        if (hitEdge) liftLook()
+        else {
+            pendingX = 0f; pendingY = 0f
+            if (prefs.getInt("edgeOnly", 0) == 0)
+                h.postDelayed(idleTask, prefs.getInt("edgeMs", 700).coerceAtLeast(30).toLong())
+        }
+    }
+
+    private fun liftLook() {
+        if (!lookDown || lifting) return
+        lifting = true
+        h.removeCallbacks(idleTask)
+        h.postDelayed({
+            TouchInjector.up(1); lookDown = false; lifting = false
+            h.postDelayed(flushTask, 8)
+        }, prefs.getInt("releaseDelay", 0).toLong())
+    }
+
+    private fun toggleLook() {
+        looking = !looking
+        reset()
+        MacroRunner.stop()
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (looking) view?.requestPointerCapture() else view?.releasePointerCapture()
+        }
+    }
 }
 EOF
 
@@ -582,7 +958,9 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.*
@@ -598,6 +976,8 @@ import com.toolmousepcm.macro.MacroStore
 import com.toolmousepcm.model.KeyConfig
 import com.toolmousepcm.permission.ShizukuHelper
 import org.json.JSONArray
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 class FloatingService : Service() {
@@ -614,6 +994,13 @@ class FloatingService : Service() {
     private var gameId = "default"
     private var expanded = false
     private var cursorVisible = true
+    private var engine: InputEngine? = null
+    private var playButton: TextView? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val watcher = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var gamePackage = ""
+    private var inGame = true
 
     private val mouse by lazy { getSharedPreferences("mouse", Context.MODE_PRIVATE) }
 
@@ -630,11 +1017,43 @@ class FloatingService : Service() {
         cursor.resize(mouse.getInt("size", 48))
         cursor.setStyle(mouse.getInt("style", 0))
         showToolbar()
+        watcher.scheduleWithFixedDelay({ checkForeground() }, 1500, 800, TimeUnit.MILLISECONDS)
+    }
+
+    // Hỏi hệ thống (qua Shizuku) xem game còn ở trên màn hình không
+    private fun checkForeground() {
+        val pkg = gamePackage
+        if (pkg.isEmpty()) return
+        val out = InputHelper.output("dumpsys activity activities | grep ResumedActivity")
+        if (out.isNullOrBlank()) return
+        val now = out.contains(" $pkg/")
+        main.post { setInGame(now) }
+    }
+
+    private fun setInGame(now: Boolean) {
+        if (now == inGame) return
+        inGame = now
+        if (now) {
+            toolbar?.visibility = View.VISIBLE
+            if (cursorVisible) showCursor()
+        } else {
+            stopPlay()
+            MacroRunner.stop()
+            removeView(picker); picker = null
+            closeConfig(); closeEditor()
+            toolbar?.visibility = View.GONE
+            cursor.hide()
+        }
+    }
+
+    private fun showCursor() {
+        cursor.show(); cursor.setStyle(mouse.getInt("style", 0))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         intent?.getStringExtra("gameId")?.let {
-            if (it != gameId) { closeEditor(); closeConfig(); gameId = it }
+            if (it != gameId) { stopPlay(); closeEditor(); closeConfig(); gameId = it }
+            gamePackage = GameStore.list(this).firstOrNull { g -> g.id == it }?.packageName ?: ""
         }
         return START_STICKY
     }
@@ -717,8 +1136,36 @@ class FloatingService : Service() {
         return box to seek
     }
 
-    private fun keyName(code: Int) =
-        if (code < 0) "Trống" else KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+    private fun keyName(code: Int) = when (code) {
+        -1 -> "Trống"
+        LMB -> "Chuột trái"
+        RMB -> "Chuột phải"
+        MMB -> "Chuột giữa"
+        else -> KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+    }
+
+    private fun shortName(code: Int) = when (code) {
+        -1 -> "?"
+        LMB -> "LMB"
+        RMB -> "RMB"
+        MMB -> "MMB"
+        else -> keyName(code)
+    }
+
+    private fun isMouse(e: MotionEvent) = e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+
+    private fun mouseCode(state: Int) = when {
+        state and MotionEvent.BUTTON_SECONDARY != 0 -> RMB
+        state and MotionEvent.BUTTON_TERTIARY != 0 -> MMB
+        else -> LMB
+    }
+
+    private fun assign(chip: TextView, k: KeyConfig, code: Int) {
+        k.keyCode = code
+        if (k.type == "key" || k.type == "mouse" || k.type == "aim") {
+            k.name = shortName(code); chip.text = k.name
+        }
+    }
 
     private fun hotkeyRow(title: String, code: Int, onSet: (Int) -> Unit): LinearLayout {
         val text = label("$title: ${keyName(code)}", 11f)
@@ -726,7 +1173,7 @@ class FloatingService : Service() {
         val box = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         box.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
         box.addView(row(
-            button("THÊM") { text.text = "$title: bấm phím…"; capture = { set(it) } },
+            button("THÊM") { text.text = "$title: bấm phím / chuột…"; capture = { set(it) } },
             button("XOÁ") { capture = null; set(-1) }
         ))
         return box
@@ -755,10 +1202,12 @@ class FloatingService : Service() {
     private fun showToolbar() {
         if (toolbar != null) return
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val play = button("🎮 CHƠI") { if (engine == null) startPlay() else stopPlay() }
+        playButton = play
         val menu = row(
+            play,
             button("⌨ MAP PHÍM") { if (editor == null) openEditor() else closeEditor() },
-            button("🖱 CHUỘT") { if (config == null) openMouseConfig() else closeConfig() },
-            button("■ DỪNG") { MacroRunner.stop() },
+            button("■ DỪNG") { stopPlay(); MacroRunner.stop() },
             button("👁") { toggleCursor() }
         )
         menu.background = getDrawable(R.drawable.gm_panel)
@@ -791,19 +1240,62 @@ class FloatingService : Service() {
         wm.addView(bar, lp)
     }
 
+    private fun startPlay() {
+        if (!ShizukuHelper.hasPermission()) { toast("Cần cấp quyền Shizuku"); return }
+        closeConfig(); closeEditor()
+        val e = InputEngine(this, gameId) { stopPlay() }
+        if (!e.start()) { toast("Cần Android 8 trở lên"); return }
+        engine = e
+        cursor.hide()
+        playButton?.text = "⏸ NGỪNG"
+        toast("Đang chơi • phím chuyển chuột: " +
+            keyName(mouse.getInt("toggleKey", KeyEvent.KEYCODE_Y)))
+    }
+
+    private fun stopPlay() {
+        val e = engine ?: return
+        engine = null
+        e.stop()
+        playButton?.text = "🎮 CHƠI"
+        if (cursorVisible && inGame) showCursor()
+    }
+
     private fun toggleCursor() {
         cursorVisible = !cursorVisible
-        if (cursorVisible) {
-            cursor.show(); cursor.setStyle(mouse.getInt("style", 0))
-        } else cursor.hide()
+        if (cursorVisible) showCursor() else cursor.hide()
     }
 
     // ============ BẢNG CẤU HÌNH BÊN PHẢI ============
     private fun openConfig(title: String, fill: LinearLayout.() -> Unit) {
+        stopPlay()
         closeConfig()
         val root = object : FrameLayout(this) {
+            private var swallow = false
+
+            private fun grab(e: MotionEvent): Boolean {
+                val c = capture ?: return false
+                if (!isMouse(e)) return false
+                capture = null; c(mouseCode(e.buttonState))
+                return true
+            }
+
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) swallow = grab(e)
+                return if (swallow) true else super.dispatchTouchEvent(e)
+            }
+
+            override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+                if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS && grab(e)) return true
+                return super.dispatchGenericMotionEvent(e)
+            }
+
             override fun dispatchKeyEvent(e: KeyEvent): Boolean {
                 val c = capture
+                // một số máy báo chuột phải thành phím Back
+                if (c != null && e.keyCode == KeyEvent.KEYCODE_BACK &&
+                    e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                    capture = null; c(RMB); return true
+                }
                 if (c != null && e.keyCode != KeyEvent.KEYCODE_BACK) {
                     if (e.action == KeyEvent.ACTION_UP) { capture = null; c(e.keyCode) }
                     return true
@@ -842,44 +1334,73 @@ class FloatingService : Service() {
     }
 
     // ============ CÀI ĐẶT CHUỘT ============
-    private fun openMouseConfig() = openConfig("CÀI ĐẶT MOUSE") {
-        var link = mouse.getBoolean("link", false)
-        var sy: SeekBar? = null
-        val x = slider("Độ nhạy X", 1, 500, mouse.getInt("sx", 100)) { v ->
-            mouse.edit().putInt("sx", v).apply()
-            if (link) sy?.progress = v - 1
+    private fun put(key: String, v: Int) = mouse.edit().putInt(key, v).apply()
+
+    private fun LinearLayout.section(t: String) = add(label(t, 12f, blue))
+
+    private fun LinearLayout.number(title: String, key: String, min: Int, max: Int, def: Int) =
+        add(slider(title, min, max, mouse.getInt(key, def)) { put(key, it) }.first)
+
+    private fun LinearLayout.choice(key: String, def: Int, vararg names: String) =
+        add(segmented(names.toList(), mouse.getInt(key, def)) { put(key, it) })
+
+    private fun LinearLayout.hotkey(title: String, key: String, def: Int = -1) =
+        add(hotkeyRow(title, mouse.getInt(key, def)) { put(key, it) })
+
+    private fun LinearLayout.sensitivity(suffix: String, keyX: String, keyY: String, def: Int) {
+        var link = mouse.getBoolean("link$keyX", false)
+        var other: SeekBar? = null
+        val x = slider("X$suffix", 1, 1000, mouse.getInt(keyX, def)) {
+            put(keyX, it); if (link) other?.progress = it - 1
         }
-        val y = slider("Độ nhạy Y", 1, 500, mouse.getInt("sy", 100)) { v ->
-            mouse.edit().putInt("sy", v).apply()
-        }
-        sy = y.second
+        val y = slider("Y$suffix", 1, 1000, mouse.getInt(keyY, def)) { put(keyY, it) }
+        other = y.second
         add(x.first)
         add(segmented(listOf("X / Y RIÊNG", "KHOÁ X = Y"), if (link) 1 else 0) {
             link = it == 1
-            mouse.edit().putBoolean("link", link).apply()
+            mouse.edit().putBoolean("link$keyX", link).apply()
             if (link) y.second.progress = x.second.progress
         })
         add(y.first)
+    }
 
-        add(label("HZ CHUỘT", 11f, blue))
+    private fun openMouseConfig() = openConfig("CÀI ĐẶT MOUSE") {
+        add(label("Di chuột sẽ giả lập ngón tay xoay góc nhìn trong game. " +
+            "Phím tắt dùng để chuyển giữa con trỏ chuột và chế độ xem.", 11f, 0xCCFFFFFF.toInt()))
+        hotkey("Phím tắt chuyển đổi chuột/chế độ xem", "toggleKey", KeyEvent.KEYCODE_Y)
+        hotkey("Phím đặt lại góc nhìn", "resetKey")
+
+        section("VỊ TRÍ HIỆN CHUỘT")
+        add(segmented(listOf("GIỮA", "TUỲ CHỈNH", "NƠI VỪA ẨN"), mouse.getInt("position", 0)) {
+            put("position", it)
+            if (it == 1) pickPoint("Vị trí hiện chuột") { px, py -> put("posX", px); put("posY", py) }
+        })
+        section("KHUNG GÓC NHÌN TUỲ CHỈNH")
+        choice("frame", 0, "TẮT", "BẬT")
+
+        section("HZ CHUỘT")
         val rates = listOf(250, 500, 750, 1000, 0)
         add(segmented(listOf("250", "500", "750", "1000", "∞"),
-            rates.indexOf(mouse.getInt("hz", 500)).coerceAtLeast(0)) {
-            mouse.edit().putInt("hz", rates[it]).apply()
-        })
+            rates.indexOf(mouse.getInt("hz", 500)).coerceAtLeast(0)) { put("hz", rates[it]) })
 
-        add(label("ẨN / HIỆN CHUỘT", 11f, blue))
-        add(hotkeyRow("Phím tắt", mouse.getInt("toggleKey", -1)) {
-            mouse.edit().putInt("toggleKey", it).apply()
-        })
-        add(button("👁 ẨN / HIỆN NGAY") { toggleCursor() })
+        section("ĐỘ NHẠY")
+        sensitivity("", "sx", "sy", 100)
 
-        add(slider("Cỡ con trỏ", 24, 160, cursor.size) {
-            cursor.resize(it); mouse.edit().putInt("size", it).apply()
-        }.first)
-        add(label("KIỂU CON TRỎ", 11f, blue))
+        section("ĐỔI ĐỘ NHẠY")
+        hotkey("Phím đổi độ nhạy", "sensKey")
+        choice("sensMode", 0, "NHẤN GIỮ", "BẤM")
+        sensitivity(" (độ nhạy 2)", "sx2", "sy2", 300)
+
+        section("CHỈ NHẢ KHI CHẠM MÉP")
+        choice("edgeOnly", 0, "TẮT", "BẬT")
+        number("Thời gian nhả khi chưa chạm mép (ms)", "edgeMs", 0, 3000, 700)
+        number("Trễ khi nhả (ms)", "releaseDelay", 0, 200, 0)
+        number("Trễ khi nhấn (ms)", "pressDelay", 0, 200, 15)
+
+        section("CON TRỎ")
+        add(slider("Cỡ con trỏ", 24, 160, cursor.size) { cursor.resize(it); put("size", it) }.first)
         add(segmented(listOf("TRÒN", "VUÔNG", "TÂM NGẮM"), mouse.getInt("style", 0)) {
-            cursor.setStyle(it); mouse.edit().putInt("style", it).apply()
+            cursor.setStyle(it); put("style", it)
         })
     }
 
@@ -898,10 +1419,9 @@ class FloatingService : Service() {
             }
             "macro" -> openMacroConfig(chip, k)
             else -> openConfig("CÀI ĐẶT ${k.name}") {
-                add(hotkeyRow("Phím tắt", k.keyCode) {
-                    k.keyCode = it
-                    if (k.type == "key") { k.name = if (it < 0) "?" else keyName(it); chip.text = k.name }
-                })
+                add(label("Bấm THÊM rồi nhấn phím bàn phím, hoặc bấm chuột trái/phải " +
+                    "vào bảng này.", 11f, 0xCCFFFFFF.toInt()))
+                add(hotkeyRow("Phím / chuột", k.keyCode) { assign(chip, k, it) })
                 add(label("KIỂU BẤM", 11f, blue))
                 add(segmented(listOf("NHẤN", "CHẠM", "LIÊN TỤC", "GIỮ"), k.opt.optInt("mode", 0)) {
                     k.opt.put("mode", it)
@@ -1036,18 +1556,33 @@ class FloatingService : Service() {
 
     // ============ TRÌNH MAP PHÍM ============
     private fun openEditor() {
+        stopPlay()
         val root = object : FrameLayout(this) {
-            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-                if (e.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (e.action == KeyEvent.ACTION_UP) closeEditor()
-                    return true
-                }
+            private fun selectedKey(code: Int): Boolean {
                 val s = selected ?: return false
                 val k = s.tag as? KeyConfig ?: return false
-                if (e.action == KeyEvent.ACTION_DOWN && k.type == "key") {
-                    k.keyCode = e.keyCode; k.name = keyName(e.keyCode); s.text = k.name
-                }
+                if (k.type != "key" && k.type != "mouse" && k.type != "aim") return false
+                assign(s, k, code)
                 return true
+            }
+
+            // chuột phải / giữa gán thẳng cho nút đang chọn; chuột trái gán trong ⚙
+            override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+                if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS && isMouse(e)) {
+                    val code = mouseCode(e.buttonState)
+                    if (code != LMB && selectedKey(code)) return true
+                }
+                return super.dispatchGenericMotionEvent(e)
+            }
+
+            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+                if (e.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (e.isFromSource(InputDevice.SOURCE_MOUSE)) selectedKey(RMB)
+                    else if (e.action == KeyEvent.ACTION_UP) closeEditor()
+                    return true
+                }
+                if (e.action == KeyEvent.ACTION_DOWN) return selectedKey(e.keyCode)
+                return false
             }
         }
         root.setBackgroundColor(0x44000000)
@@ -1058,24 +1593,6 @@ class FloatingService : Service() {
             val h = resources.displayMetrics.heightPixels
             select(addKey(root, KeyConfig(type, name, w / 2f, h / 2f, size)))
         }
-        val items = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        items.add(row(
-            button("⌨ PHÍM") { add("key", "?") },
-            button("✥ WASD") { add("joy", "WASD", 260) },
-            button("🖱 MOUSE") { add("free", "MOUSE") },
-            button("★ MACRO") { add("macro", "Macro") },
-            button("⤒ NHẢY") { add("key", "SPACE") }
-        ))
-        items.add(row(
-            button("◧ LMB") { add("mouse", "LMB") },
-            button("◨ RMB") { add("mouse", "RMB") },
-            button("◎ NGẮM") { add("aim", "◎") },
-            button("⇅ CUỘN") { add("scroll", "⇅") },
-            button("↻ XOAY") { add("rotate", "360°") },
-            button("▦ NHÓM") { add("group", "G") }
-        ))
-        items.visibility = View.GONE
-
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1083,15 +1600,17 @@ class FloatingService : Service() {
             setPadding(dp(10), dp(8), dp(4), dp(2))
         }
         top.add(row(
+            button("＋ PHÍM") { add("key", "?") },
+            button("✥ WASD") { add("joy", "WASD", 260) },
+            button("🖱 MOUSE") { add("free", "MOUSE") },
+            button("★ MACRO") { add("macro", "Macro") }
+        ))
+        top.add(row(
             button("✕ THOÁT") { closeConfig(); closeEditor() },
-            button("＋ THÊM NÚT") {
-                items.visibility = if (items.visibility == View.GONE) View.VISIBLE else View.GONE
-            },
             button("💾 LƯU") { save(); toast("Đã lưu") },
             button("CHIA SẺ") { save(); copy(exportKeys()); toast("Đã sao chép cấu hình") },
             button("NHẬP") { importKeys() }
         ))
-        top.addView(items, LinearLayout.LayoutParams(-2, -2))
         root.addView(top, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
 
@@ -1188,11 +1707,20 @@ class FloatingService : Service() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     override fun onDestroy() {
+        watcher.shutdownNow()
+        main.removeCallbacksAndMessages(null)
         MacroRunner.stop()
+        stopPlay()
         removeView(picker); closeConfig(); closeEditor()
         removeView(toolbar); toolbar = null
         cursor.hide()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val LMB = -101
+        const val RMB = -102
+        const val MMB = -103
     }
 }
 EOF
@@ -1776,4 +2304,4 @@ lWho/SefPHpKfUycykrpF3wQfRtcUrkAAAAAAA==
 EOF
 
 rm -f $J/GameActivity.kt $J/MacroActivity.kt $J/service/TouchAccessibility.kt $R/xml/accessibility_service_config.xml
-echo "✅ Xong v6!"
+echo "✅ Xong v8!"
