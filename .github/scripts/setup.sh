@@ -87,10 +87,6 @@ EOF
 cat > app/src/main/AndroidManifest.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
@@ -121,11 +117,6 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_config"/>
         </service>
-
-        <service
-            android:name=".service.FloatingService"
-            android:foregroundServiceType="dataSync"
-            android:exported="false"/>
 
         <activity
             android:name=".MainActivity"
@@ -338,106 +329,6 @@ class MouseAccessibilityService : AccessibilityService() {
 }
 EOF
 
-cat > $J/service/FloatingService.kt << 'EOF'
-package com.toolmousepcm.service
-
-import android.app.Notification
-import android.app.Service
-import android.content.Intent
-import android.graphics.PixelFormat
-import android.os.Build
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.Button
-import androidx.core.app.NotificationCompat
-import com.toolmousepcm.otg.OtgMonitor
-
-class FloatingService : Service() {
-    private lateinit var wm: WindowManager
-    private var button: Button? = null
-    private lateinit var otg: OtgMonitor
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    companion object { var running = false }
-
-    override fun onCreate() {
-        super.onCreate()
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        otg = OtgMonitor(this)
-        otg.register { has ->
-            Handler(Looper.getMainLooper()).post {
-                button?.text = if (has) "OTG ✔" else "OTG ✘"
-            }
-        }
-        running = true
-        startForeground(1, buildNotification())
-        addFloatingButton()
-    }
-
-    private fun addFloatingButton() {
-        if (button != null) return
-        val btn = Button(this).apply {
-            text = "DRAG"
-            alpha = 0.85f
-            setOnTouchListener(object : View.OnTouchListener {
-                var lastX = 0f
-                var lastY = 0f
-                override fun onTouch(v: View, e: MotionEvent): Boolean {
-                    when (e.action) {
-                        MotionEvent.ACTION_DOWN -> { lastX = e.rawX; lastY = e.rawY }
-                        MotionEvent.ACTION_MOVE -> {
-                            val lp = v.layoutParams as WindowManager.LayoutParams
-                            lp.x += (e.rawX - lastX).toInt()
-                            lp.y += (e.rawY - lastY).toInt()
-                            lastX = e.rawX; lastY = e.rawY
-                            wm.updateViewLayout(v, lp)
-                        }
-                    }
-                    return true
-                }
-            })
-        }
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            WindowManager.LayoutParams.TYPE_PHONE
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = 100
-        lp.y = 300
-        wm.addView(btn, lp)
-        button = btn
-    }
-
-    private fun buildNotification(): Notification =
-        NotificationCompat.Builder(this, "tpc")
-            .setContentTitle("Tool Mouse Pro")
-            .setContentText("Đang chạy nền • Người tạo: Hezpor")
-            .setSmallIcon(android.R.drawable.ic_menu_myplaces)
-            .setOngoing(true)
-            .build()
-
-    override fun onDestroy() {
-        super.onDestroy()
-        running = false
-        button?.let { wm.removeView(it) }
-        button = null
-    }
-}
-EOF
-
 cat > $J/MainActivity.kt << 'EOF'
 package com.toolmousepcm
 
@@ -454,20 +345,16 @@ import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
-import androidx.core.content.ContextCompat
 import com.toolmousepcm.otg.OtgMonitor
 import com.toolmousepcm.permission.ShizukuHelper
-import com.toolmousepcm.service.FloatingService
 import com.toolmousepcm.service.MouseAccessibilityService
 import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
-    private lateinit var swOverlay: SwitchCompat
     private lateinit var swAccess: SwitchCompat
     private lateinit var swShizuku: SwitchCompat
-    private lateinit var swFloat: SwitchCompat
     private var video: VideoView? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
@@ -508,36 +395,17 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Trang 1: Quyền
-        val permPage = column()
-        swOverlay = toggle(permPage, "1. Cấp quyền Overlay") {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")))
-            refreshStatus()
-        }
-        swAccess = toggle(permPage, "2. Bật Accessibility") {
+        val accessPage = column()
+        swAccess = toggle(accessPage, "Bật Accessibility") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             refreshStatus()
         }
-        swShizuku = toggle(permPage, "3. Xin quyền Shizuku") {
+        val shizukuPage = column()
+        swShizuku = toggle(shizukuPage, "Xin quyền Shizuku") {
             if (!ShizukuHelper.isAlive()) toast("Mở app Shizuku và khởi động service trước")
             else if (ShizukuHelper.hasPermission()) toast("Đã có quyền ✔")
             else ShizukuHelper.requestPermission()
             refreshStatus()
-        }
-
-        // Trang 2: Overlay
-        val floatPage = column()
-        swFloat = toggle(floatPage, "4. Bật Overlay nổi") { on ->
-            val i = Intent(this, FloatingService::class.java)
-            if (!on) stopService(i)
-            else if (!Settings.canDrawOverlays(this)) {
-                swFloat.isChecked = false
-                toast("Chưa có quyền Overlay")
-            } else {
-                ContextCompat.startForegroundService(this, i)
-                toast("Đã bật overlay")
-            }
         }
 
         // Trang 3: Trạng thái
@@ -548,7 +416,7 @@ class MainActivity : AppCompatActivity() {
         }
         statusPage.addView(status, gap())
         statusPage.addView(Button(this).apply {
-            text = "5. Làm mới trạng thái"
+            text = "Làm mới trạng thái"
             setTextColor(Color.WHITE)
             background = box(0x88000000.toInt())
             setOnClickListener { refreshStatus() }
@@ -558,8 +426,8 @@ class MainActivity : AppCompatActivity() {
         val setPage = column()
         setPage.addView(label("Thông báo: Người tạo ra app: Hezpor", 16f))
 
-        val pages = listOf(permPage, floatPage, statusPage, setPage)
-        val names = listOf("🔑 Quyền", "🖱 Overlay", "📊 Trạng thái", "ℹ Thông tin")
+        val pages = listOf(accessPage, shizukuPage, statusPage, setPage)
+        val names = listOf("♿ Accessibility", "🔑 Shizuku", "📊 Trạng thái", "ℹ Thông tin")
         val content = FrameLayout(this)
         pages.forEach { content.addView(it) }
 
@@ -600,6 +468,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(ScrollView(this).apply { addView(menu) }, LinearLayout.LayoutParams(dp(170), -1))
         panel.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(0, -1, 1f))
 
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
         val root = FrameLayout(this)
         val videoId = resources.getIdentifier("bg", "raw", packageName)
         if (videoId != 0) {
@@ -609,11 +478,6 @@ class MainActivity : AppCompatActivity() {
             vv.setOnPreparedListener { mp ->
                 mp.isLooping = true
                 mp.setVolume(1f, 1f)
-                vv.post {
-                    val s = maxOf(root.width.toFloat() / vv.width, root.height.toFloat() / vv.height)
-                    vv.scaleX = s
-                    vv.scaleY = s
-                }
                 vv.start()
             }
             root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -621,9 +485,6 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(panel)
         setContentView(root)
-
-        if (Build.VERSION.SDK_INT >= 33)
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
 
         runCatching { Shizuku.addRequestPermissionResultListener(listener) }
     }
@@ -635,13 +496,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
-        swOverlay.isChecked = Settings.canDrawOverlays(this)
         swAccess.isChecked = MouseAccessibilityService.instance != null
         swShizuku.isChecked = ShizukuHelper.hasPermission()
-        swFloat.isChecked = FloatingService.running
         val otg = OtgMonitor(this)
         val sb = StringBuilder()
-        sb.appendLine("Overlay: " + if (Settings.canDrawOverlays(this)) "✔" else "✘")
         sb.appendLine("Accessibility: " + if (MouseAccessibilityService.instance != null) "✔" else "✘")
         sb.appendLine("Shizuku alive: " + ShizukuHelper.isAlive())
         sb.appendLine("Shizuku perm: " + ShizukuHelper.hasPermission())
