@@ -1,16 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# =========================================================
-# [1] TẠO CẤU TRÚC THƯ MỤC
-# =========================================================
-mkdir -p app/src/main/java/com/toolmousepcm/{service,cursor,otg,permission}
-mkdir -p app/src/main/res/{values,xml}
-mkdir -p .github/scripts
+J=app/src/main/java/com/toolmousepcm
+R=app/src/main/res
+mkdir -p $J/{service,cursor,otg,permission} $R/{values,xml,raw,drawable-nodpi} .github/scripts
 
-# (KHÔNG ghi local.properties ở đây nữa — workflow đã ghi rồi)
-
-# ===================== settings.gradle.kts =====================
 cat > settings.gradle.kts << 'EOF'
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -26,7 +20,6 @@ rootProject.name = "ToolMousePCM"
 include(":app")
 EOF
 
-# ===================== build.gradle.kts (root) =====================
 cat > build.gradle.kts << 'EOF'
 plugins {
     id("com.android.application") version "8.5.2" apply false
@@ -34,7 +27,6 @@ plugins {
 }
 EOF
 
-# ===================== gradle.properties =====================
 cat > gradle.properties << 'EOF'
 org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
 org.gradle.parallel=true
@@ -44,7 +36,6 @@ kotlin.code.style=official
 android.nonTransitiveRClass=true
 EOF
 
-# ===================== app/build.gradle.kts =====================
 cat > app/build.gradle.kts << 'EOF'
 plugins {
     id("com.android.application")
@@ -54,7 +45,6 @@ plugins {
 android {
     namespace = "com.toolmousepcm"
     compileSdk = 34
-
     defaultConfig {
         applicationId = "com.toolmousepcm"
         minSdk = 24
@@ -62,26 +52,19 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
-
     buildTypes {
         release { isMinifyEnabled = false }
         debug { isMinifyEnabled = false }
     }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-
     packaging {
         resources.excludes += listOf(
-            "META-INF/AL2.0",
-            "META-INF/LGPL2.1",
-            "META-INF/DEPENDENCIES",
-            "META-INF/LICENSE",
-            "META-INF/NOTICE",
-            "META-INF/*.kotlin_module"
+            "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE", "META-INF/NOTICE", "META-INF/*.kotlin_module"
         )
     }
 }
@@ -96,30 +79,26 @@ dependencies {
 }
 EOF
 
-# ===================== app/proguard-rules.pro =====================
 cat > app/proguard-rules.pro << 'EOF'
 -keep class rikka.shizuku.** { *; }
 -keep class moe.shizuku.** { *; }
 EOF
 
-# ===================== AndroidManifest.xml =====================
 cat > app/src/main/AndroidManifest.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
-
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 
     <application
         android:name=".App"
         android:allowBackup="true"
-        android:label="Tool Mouse PCM"
+        android:label="Tool Mouse Pro"
         android:icon="@android:drawable/ic_menu_myplaces"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
 
@@ -150,6 +129,8 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
 
         <activity
             android:name=".MainActivity"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -160,16 +141,14 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
 </manifest>
 EOF
 
-# ===================== res/values/strings.xml =====================
-cat > app/src/main/res/values/strings.xml << 'EOF'
+cat > $R/values/strings.xml << 'EOF'
 <resources>
-    <string name="app_name">Tool Mouse PCM</string>
+    <string name="app_name">Tool Mouse Pro</string>
     <string name="accessibility_desc">Hỗ trợ kéo tâm và nắn thẳng chuột OTG</string>
 </resources>
 EOF
 
-# ===================== res/xml/accessibility_config.xml =====================
-cat > app/src/main/res/xml/accessibility_config.xml << 'EOF'
+cat > $R/xml/accessibility_config.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeAllMask"
@@ -182,8 +161,14 @@ cat > app/src/main/res/xml/accessibility_config.xml << 'EOF'
     android:description="@string/accessibility_desc"/>
 EOF
 
-# ===================== App.kt =====================
-cat > app/src/main/java/com/toolmousepcm/App.kt << 'EOF'
+cat > $R/xml/file_paths.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="files" path="."/>
+</paths>
+EOF
+
+cat > $J/App.kt << 'EOF'
 package com.toolmousepcm
 
 import android.app.Application
@@ -195,15 +180,14 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel("tpc", "Tool Mouse PCM", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel("tpc", "Tool Mouse Pro", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
 }
 EOF
 
-# ===================== Kalman1D.kt =====================
-cat > app/src/main/java/com/toolmousepcm/cursor/Kalman1D.kt << 'EOF'
+cat > $J/cursor/Kalman1D.kt << 'EOF'
 package com.toolmousepcm.cursor
 
 class Kalman1D(private val q: Float, private val r: Float) {
@@ -222,8 +206,7 @@ class Kalman1D(private val q: Float, private val r: Float) {
 }
 EOF
 
-# ===================== CursorStabilizer.kt =====================
-cat > app/src/main/java/com/toolmousepcm/cursor/CursorStabilizer.kt << 'EOF'
+cat > $J/cursor/CursorStabilizer.kt << 'EOF'
 package com.toolmousepcm.cursor
 
 import kotlin.math.hypot
@@ -255,24 +238,20 @@ class CursorStabilizer {
     fun onMove(rawX: Float, rawY: Float): Pair<Float, Float> {
         var x = kfX.update(rawX)
         var y = kfY.update(rawY)
-
         if (!isDown && hypot(x - lastX, y - lastY) < deadzoneRadius) {
             return lastX to lastY
         }
-
         if (isDown && snapToCenter) {
             x = x * (1f - snapStrength) + centerX * snapStrength
             y = y * (1f - snapStrength) + centerY * snapStrength
         }
-
         lastX = x; lastY = y
         return x to y
     }
 }
 EOF
 
-# ===================== OtgMonitor.kt =====================
-cat > app/src/main/java/com/toolmousepcm/otg/OtgMonitor.kt << 'EOF'
+cat > $J/otg/OtgMonitor.kt << 'EOF'
 package com.toolmousepcm.otg
 
 import android.content.Context
@@ -283,7 +262,7 @@ class OtgMonitor(private val context: Context) {
     private val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
 
     fun attachedMice(): List<InputDevice> =
-        im.inputDeviceIds
+        im.inputDeviceIds.toList()
             .mapNotNull { im.getInputDevice(it) }
             .filter { (it.sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE }
 
@@ -299,12 +278,11 @@ class OtgMonitor(private val context: Context) {
 }
 EOF
 
-# ===================== ShizukuHelper.kt =====================
-cat > app/src/main/java/com/toolmousepcm/permission/ShizukuHelper.kt << 'EOF'
+cat > $J/permission/ShizukuHelper.kt << 'EOF'
 package com.toolmousepcm.permission
 
 import android.content.pm.PackageManager
-import dev.rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku
 
 object ShizukuHelper {
     const val REQ_CODE = 1001
@@ -327,8 +305,7 @@ object ShizukuHelper {
 }
 EOF
 
-# ===================== MouseAccessibilityService.kt =====================
-cat > app/src/main/java/com/toolmousepcm/service/MouseAccessibilityService.kt << 'EOF'
+cat > $J/service/MouseAccessibilityService.kt << 'EOF'
 package com.toolmousepcm.service
 
 import android.accessibilityservice.AccessibilityService
@@ -339,7 +316,6 @@ class MouseAccessibilityService : AccessibilityService() {
     val stabilizer = CursorStabilizer()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-
     override fun onInterrupt() {}
 
     override fun onServiceConnected() {
@@ -362,8 +338,7 @@ class MouseAccessibilityService : AccessibilityService() {
 }
 EOF
 
-# ===================== FloatingService.kt =====================
-cat > app/src/main/java/com/toolmousepcm/service/FloatingService.kt << 'EOF'
+cat > $J/service/FloatingService.kt << 'EOF'
 package com.toolmousepcm.service
 
 import android.app.Notification
@@ -403,20 +378,20 @@ class FloatingService : Service() {
     }
 
     private fun addFloatingButton() {
+        if (button != null) return
         val btn = Button(this).apply {
             text = "DRAG"
             alpha = 0.85f
             setOnTouchListener(object : View.OnTouchListener {
-                var lastX = 0f; var lastY = 0f
+                var lastX = 0f
+                var lastY = 0f
                 override fun onTouch(v: View, e: MotionEvent): Boolean {
                     when (e.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            lastX = e.rawX; lastY = e.rawY
-                        }
+                        MotionEvent.ACTION_DOWN -> { lastX = e.rawX; lastY = e.rawY }
                         MotionEvent.ACTION_MOVE -> {
                             val lp = v.layoutParams as WindowManager.LayoutParams
-                            lp.x -= (e.rawX - lastX).toInt()
-                            lp.y -= (e.rawY - lastY).toInt()
+                            lp.x += (e.rawX - lastX).toInt()
+                            lp.y += (e.rawY - lastY).toInt()
                             lastX = e.rawX; lastY = e.rawY
                             wm.updateViewLayout(v, lp)
                         }
@@ -428,26 +403,25 @@ class FloatingService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-
+            WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 100; y = 300
-        }
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = 100
+        lp.y = 300
         wm.addView(btn, lp)
         button = btn
     }
 
     private fun buildNotification(): Notification =
         NotificationCompat.Builder(this, "tpc")
-            .setContentTitle("Tool Mouse PCM")
-            .setContentText("Đang chạy nền")
+            .setContentTitle("Tool Mouse Pro")
+            .setContentText("Đang chạy nền • Người tạo: Hezpor")
             .setSmallIcon(android.R.drawable.ic_menu_myplaces)
             .setOngoing(true)
             .build()
@@ -459,30 +433,30 @@ class FloatingService : Service() {
 }
 EOF
 
-# ===================== MainActivity.kt =====================
-cat > app/src/main/java/com/toolmousepcm/MainActivity.kt << 'EOF'
+cat > $J/MainActivity.kt << 'EOF'
 package com.toolmousepcm
 
 import android.content.Intent
+import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
+import android.view.Gravity
+import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.toolmousepcm.otg.OtgMonitor
 import com.toolmousepcm.permission.ShizukuHelper
 import com.toolmousepcm.service.FloatingService
 import com.toolmousepcm.service.MouseAccessibilityService
-import dev.rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var status: TextView
+    private var video: VideoView? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
         if (code == ShizukuHelper.REQ_CODE) refreshStatus()
@@ -493,11 +467,26 @@ class MainActivity : AppCompatActivity() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
+            setPadding(48, 48, 48, 48)
+            setBackgroundColor(0x66000000)
         }
+
+        val avatarId = resources.getIdentifier("avatar", "drawable", packageName)
+        if (avatarId != 0) layout.addView(ImageView(this).apply {
+            setImageResource(avatarId)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(200, 200)
+        })
+        layout.addView(TextView(this).apply {
+            text = "Tool Mouse Pro\nThông báo: Người tạo ra app: Hezpor"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(0, 16, 0, 16)
+        })
 
         status = TextView(this).apply {
             textSize = 14f
+            setTextColor(Color.WHITE)
             setPadding(0, 0, 0, 32)
         }
         layout.addView(status)
@@ -517,20 +506,49 @@ class MainActivity : AppCompatActivity() {
         layout.addView(makeBtn("4. Bật Overlay nổi") {
             if (!Settings.canDrawOverlays(this)) toast("Chưa có quyền Overlay")
             else {
-                startForegroundService(Intent(this, FloatingService::class.java))
+                ContextCompat.startForegroundService(this, Intent(this, FloatingService::class.java))
                 toast("Đã bật overlay")
             }
         })
         layout.addView(makeBtn("5. Làm mới trạng thái") { refreshStatus() })
 
-        setContentView(ScrollView(this).apply { addView(layout) })
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+        val videoId = resources.getIdentifier("bg", "raw", packageName)
+        if (videoId != 0) {
+            val vv = VideoView(this)
+            if (Build.VERSION.SDK_INT >= 26) vv.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+            vv.setVideoURI(Uri.parse("android.resource://$packageName/$videoId"))
+            vv.setOnPreparedListener { mp ->
+                mp.isLooping = true
+                mp.setVolume(1f, 1f)
+                vv.post {
+                    val s = maxOf(root.width.toFloat() / vv.width, root.height.toFloat() / vv.height)
+                    vv.scaleX = s
+                    vv.scaleY = s
+                }
+                vv.start()
+            }
+            root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            video = vv
+        }
+        root.addView(ScrollView(this).apply { addView(layout) })
+        setContentView(root)
+
+        if (Build.VERSION.SDK_INT >= 33)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
 
         runCatching { Shizuku.addRequestPermissionResultListener(listener) }
         refreshStatus()
     }
 
-    private fun makeBtn(text: String, action: () -> Unit) =
-        Button(this).apply { this.text = text; setOnClickListener { action() } }
+    override fun onResume() {
+        super.onResume()
+        video?.start()
+    }
+
+    private fun makeBtn(label: String, action: () -> Unit) =
+        Button(this).apply { text = label; setOnClickListener { action() } }
 
     private fun refreshStatus() {
         val otg = OtgMonitor(this)
@@ -553,13 +571,21 @@ class MainActivity : AppCompatActivity() {
 }
 EOF
 
-# ===================== file_paths.xml =====================
-cat > app/src/main/res/xml/file_paths.xml << 'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <files-path name="files" path="."/>
-</paths>
-EOF
+# Video nền và avatar: lấy file .mp4 và ảnh đầu tiên ở gốc repo hoặc media/
+shopt -s nullglob nocaseglob
+VIDS=(*.mp4 media/*.mp4)
+IMGS=(*.jpg *.jpeg *.png media/*.jpg media/*.jpeg media/*.png)
+shopt -u nullglob nocaseglob
+if [ ${#VIDS[@]} -gt 0 ]; then cp "${VIDS[0]}" $R/raw/bg.mp4; else echo "::warning::Thiếu video .mp4"; fi
+ICON=""
+if [ ${#IMGS[@]} -gt 0 ]; then ICON="${IMGS[0]}"; fi
+if [ -n "$ICON" ]; then
+  if head -c 4 "$ICON" | grep -q PNG; then EXT=png; else EXT=jpg; fi
+  cp "$ICON" $R/drawable-nodpi/avatar.$EXT
+  sed -i 's#@android:drawable/ic_menu_myplaces#@drawable/avatar#' app/src/main/AndroidManifest.xml
+else
+  echo "::warning::Thiếu ảnh avatar trong media/"
+fi
 
 echo "✅ All project files generated successfully"
 ls -R app/src/main || true
