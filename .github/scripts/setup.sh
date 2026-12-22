@@ -3,7 +3,7 @@ set -euo pipefail
 
 J=app/src/main/java/com/toolmousepcm
 R=app/src/main/res
-mkdir -p $J/{service,cursor,otg,permission,model,data} $R/{values,xml,raw,drawable-nodpi,drawable}
+mkdir -p $J/{service,cursor,otg,permission,model,data,macro,ui} $R/{values,xml,raw,drawable-nodpi,drawable}
 
 # ============ GRADLE ============
 cat > settings.gradle.kts << 'EOF'
@@ -42,22 +42,15 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "com.toolmousepcm"
-        minSdk = 24
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        minSdk = 24; targetSdk = 34
+        versionCode = 3; versionName = "3.0"
     }
     buildTypes { release { isMinifyEnabled = false }; debug { isMinifyEnabled = false } }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    packaging {
-        resources.excludes += listOf(
-            "META-INF/AL2.0","META-INF/LGPL2.1","META-INF/DEPENDENCIES",
-            "META-INF/LICENSE","META-INF/NOTICE","META-INF/*.kotlin_module")
-    }
+    packaging { resources.excludes += listOf(
+        "META-INF/AL2.0","META-INF/LGPL2.1","META-INF/DEPENDENCIES",
+        "META-INF/LICENSE","META-INF/NOTICE","META-INF/*.kotlin_module") }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
@@ -84,6 +77,9 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission"
+        xmlns:tools="http://schemas.android.com/tools"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 
     <application
@@ -106,6 +102,17 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
             android:foregroundServiceType="dataSync"
             android:exported="false"/>
 
+        <service
+            android:name=".service.TouchAccessibility"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config"/>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:screenOrientation="sensorLandscape"
@@ -122,43 +129,92 @@ cat > app/src/main/AndroidManifest.xml << 'EOF'
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="false"/>
+
+        <activity
+            android:name=".MacroActivity"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:exported="false"/>
     </application>
 </manifest>
 EOF
 
 # ============ RES ============
 cat > $R/values/strings.xml << 'EOF'
-<resources>
-    <string name="app_name">Tool Mouse Pro</string>
-</resources>
+<resources><string name="app_name">Tool Mouse Pro</string></resources>
 EOF
 
+cat > $R/xml/file_paths.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<paths><files-path name="files" path="."/></paths>
+EOF
+
+cat > $R/xml/accessibility_service_config.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/app_name"
+    android:notificationTimeout="100"/>
+EOF
+
+# ---- Drawables (neon xanh trong suốt) ----
 cat > $R/drawable/fox_menu_bg.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
     <gradient android:angle="135"
-        android:startColor="#CC001428"
-        android:centerColor="#CC006B8F"
-        android:endColor="#CC001428"/>
-    <corners android:radius="24dp"/>
-    <stroke android:width="2dp" android:color="#FF00E5FF"/>
+        android:startColor="#AA001428" android:centerColor="#AA006B8F" android:endColor="#AA001428"/>
+    <corners android:radius="18dp"/>
+    <stroke android:width="1dp" android:color="#AA00E5FF"/>
 </shape>
 EOF
 
 cat > $R/drawable/btn_neon.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient android:angle="0"
-        android:startColor="#CC003D4A"
-        android:endColor="#CC001F2E"/>
-    <corners android:radius="14dp"/>
-    <stroke android:width="1dp" android:color="#CC00E5FF"/>
+    <gradient android:angle="0" android:startColor="#AA003D4A" android:endColor="#AA001F2E"/>
+    <corners android:radius="10dp"/>
+    <stroke android:width="1dp" android:color="#AA00E5FF"/>
 </shape>
 EOF
 
-cat > $R/xml/file_paths.xml << 'EOF'
+# Thanh công cụ dài, trong suốt 40%
+cat > $R/drawable/toolbar_bg.xml << 'EOF'
 <?xml version="1.0" encoding="utf-8"?>
-<paths><files-path name="files" path="."/></paths>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#66000000"/>
+    <corners android:radius="22dp"/>
+    <stroke android:width="1dp" android:color="#9900E5FF"/>
+</shape>
+EOF
+
+cat > $R/drawable/toolbar_btn.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#22FFFFFF"/>
+    <corners android:radius="16dp"/>
+</shape>
+EOF
+
+cat > $R/drawable/chip_bg.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#990A2030"/>
+    <corners android:radius="16dp"/>
+    <stroke android:width="1dp" android:color="#AA00E5FF"/>
+</shape>
+EOF
+
+cat > $R/drawable/chip_selected.xml << 'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#CCFF2D75"/>
+    <corners android:radius="16dp"/>
+    <stroke android:width="2dp" android:color="#FF00E5FF"/>
+</shape>
 EOF
 
 # ============ APP ============
@@ -204,23 +260,58 @@ object ShizukuHelper {
 }
 EOF
 
-# ============ MODEL: GAME ============
+# ============ MODELS ============
 cat > $J/model/Game.kt << 'EOF'
 package com.toolmousepcm.model
 
-data class Game(
-    val id: String,
-    val name: String,
-    val packageName: String
-)
+data class Game(val id: String, val name: String, val packageName: String)
 EOF
 
-# ============ DATA: GAME STORE ============
+cat > $J/model/KeyConfig.kt << 'EOF'
+package com.toolmousepcm.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class KeyConfig(
+    var type: String,          // key | joy | mouse | aim | scroll | free | macro | rotate | group
+    var name: String,
+    var x: Float,
+    var y: Float,
+    var size: Int = 120,
+    var keyCode: Int = -1,
+    var macroId: String? = null,
+    var groupKeys: List<Int> = emptyList()
+) {
+    fun toJson() = JSONObject().apply {
+        put("t", type); put("n", name); put("x", x.toDouble()); put("y", y.toDouble())
+        put("s", size); put("k", keyCode)
+        macroId?.let { put("m", it) }
+        if (groupKeys.isNotEmpty()) {
+            val a = JSONArray(); groupKeys.forEach { a.put(it) }; put("g", a)
+        }
+    }
+    companion object {
+        fun fromJson(o: JSONObject) = KeyConfig(
+            type = o.optString("t", "key"), name = o.optString("n", "?"),
+            x = o.optDouble("x", 0.0).toFloat(), y = o.optDouble("y", 0.0).toFloat(),
+            size = o.optInt("s", 120), keyCode = o.optInt("k", -1),
+            macroId = o.optString("m").takeIf { it.isNotEmpty() },
+            groupKeys = o.optJSONArray("g")?.let { a ->
+                (0 until a.length()).map { a.getInt(it) }
+            } ?: emptyList()
+        )
+    }
+}
+EOF
+
+# ============ DATA ============
 cat > $J/data/GameStore.kt << 'EOF'
 package com.toolmousepcm.data
 
 import android.content.Context
 import com.toolmousepcm.model.Game
+import com.toolmousepcm.model.KeyConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -228,74 +319,199 @@ import java.util.UUID
 object GameStore {
     private const val PREFS = "games_store"
     private const val KEY = "games"
-
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun list(c: Context): List<Game> {
-        val raw = prefs(c).getString(KEY, "[]") ?: "[]"
-        val arr = JSONArray(raw)
-        val out = mutableListOf<Game>()
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            out += Game(o.getString("id"), o.getString("name"), o.getString("pkg"))
+        val arr = JSONArray(prefs(c).getString(KEY, "[]") ?: "[]")
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            Game(o.getString("id"), o.getString("name"), o.getString("pkg"))
         }
-        return out
     }
-
     fun save(c: Context, list: List<Game>) {
         val arr = JSONArray()
-        list.forEach {
-            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("pkg", it.packageName))
-        }
+        list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("pkg", it.packageName)) }
         prefs(c).edit().putString(KEY, arr.toString()).apply()
     }
-
     fun add(c: Context, name: String, pkg: String): Game {
         val g = Game(UUID.randomUUID().toString(), name, pkg)
-        val all = list(c).toMutableList()
-        all += g
-        save(c, all)
-        return g
+        save(c, list(c) + g); return g
     }
+    fun remove(c: Context, id: String) { save(c, list(c).filterNot { it.id == id }) }
 
-    fun remove(c: Context, id: String) {
-        save(c, list(c).filterNot { it.id == id })
+    fun mapping(c: Context, gameId: String): List<KeyConfig> {
+        val raw = c.getSharedPreferences("map_$gameId", Context.MODE_PRIVATE)
+            .getString("keys", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return (0 until arr.length()).map { KeyConfig.fromJson(arr.getJSONObject(it)) }
     }
-
-    // Mapping riêng theo từng game id
-    fun mapping(c: Context, gameId: String): String =
-        c.getSharedPreferences("map_$gameId", Context.MODE_PRIVATE).getString("keys", "[]") ?: "[]"
-
-    fun saveMapping(c: Context, gameId: String, json: String) {
+    fun saveMapping(c: Context, gameId: String, keys: List<KeyConfig>) {
+        val arr = JSONArray(); keys.forEach { arr.put(it.toJson()) }
         c.getSharedPreferences("map_$gameId", Context.MODE_PRIVATE)
-            .edit().putString("keys", json).apply()
+            .edit().putString("keys", arr.toString()).apply()
     }
 }
 EOF
 
-# ============ CURSOR OVERLAY ============
+# ============ MACRO ============
+cat > $J/macro/Macro.kt << 'EOF'
+package com.toolmousepcm.macro
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+data class MacroStep(
+    val action: String,
+    var x1: Int = 0, var y1: Int = 0,
+    var x2: Int = 0, var y2: Int = 0,
+    var duration: Int = 100
+) {
+    fun toJson() = JSONObject().apply {
+        put("a", action); put("x1", x1); put("y1", y1); put("x2", x2); put("y2", y2); put("d", duration)
+    }
+    companion object {
+        fun fromJson(o: JSONObject) = MacroStep(o.optString("a"), o.optInt("x1"), o.optInt("y1"),
+            o.optInt("x2"), o.optInt("y2"), o.optInt("d", 100))
+    }
+}
+
+data class Macro(
+    val id: String = UUID.randomUUID().toString(),
+    var name: String = "Macro",
+    var steps: MutableList<MacroStep> = mutableListOf(),
+    var trigger: String = "press",
+    var stopKey: Int = -1,
+    var loopDelay: Int = 200
+) {
+    fun toJson() = JSONObject().apply {
+        put("id", id); put("n", name); put("t", trigger); put("k", stopKey); put("l", loopDelay)
+        val arr = JSONArray(); steps.forEach { arr.put(it.toJson()) }; put("s", arr)
+    }
+    companion object {
+        fun fromJson(o: JSONObject) = Macro(
+            id = o.optString("id", UUID.randomUUID().toString()),
+            name = o.optString("n", "Macro"), trigger = o.optString("t", "press"),
+            stopKey = o.optInt("k", -1), loopDelay = o.optInt("l", 200),
+            steps = o.optJSONArray("s")?.let { a ->
+                (0 until a.length()).map { MacroStep.fromJson(a.getJSONObject(it)) }.toMutableList()
+            } ?: mutableListOf()
+        )
+    }
+}
+
+object MacroStore {
+    private const val PREFS = "macros"; private const val KEY = "list"
+    fun list(c: android.content.Context): List<Macro> {
+        val arr = JSONArray(c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getString(KEY, "[]") ?: "[]")
+        return (0 until arr.length()).map { Macro.fromJson(arr.getJSONObject(it)) }
+    }
+    fun save(c: android.content.Context, list: List<Macro>) {
+        val arr = JSONArray(); list.forEach { arr.put(it.toJson()) }
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY, arr.toString()).apply()
+    }
+    fun addOrUpdate(c: android.content.Context, m: Macro) {
+        val all = list(c).toMutableList()
+        val i = all.indexOfFirst { it.id == m.id }
+        if (i >= 0) all[i] = m else all += m
+        save(c, all)
+    }
+    fun remove(c: android.content.Context, id: String) { save(c, list(c).filterNot { it.id == id }) }
+}
+EOF
+
+cat > $J/macro/MacroRunner.kt << 'EOF'
+package com.toolmousepcm.macro
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
+
+object MacroRunner {
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var running = false
+
+    fun run(macro: Macro, svc: AccessibilityService?) {
+        if (svc == null) return
+        running = true
+        step(svc, macro, 0)
+    }
+    fun stop() { running = false }
+    fun isRunning() = running
+
+    private fun step(svc: AccessibilityService, m: Macro, idx: Int) {
+        if (!running || idx >= m.steps.size) {
+            if (running && m.trigger == "hold" && m.steps.isNotEmpty()) {
+                handler.postDelayed({ step(svc, m, 0) }, m.loopDelay.toLong())
+            } else running = false
+            return
+        }
+        val s = m.steps[idx]
+        when (s.action) {
+            "wait" -> handler.postDelayed({ step(svc, m, idx + 1) }, s.duration.toLong())
+            "tap" -> {
+                val path = Path().apply { moveTo(s.x1.toFloat(), s.y1.toFloat()) }
+                svc.dispatchGesture(GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, s.duration.toLong())).build(),
+                    null, null)
+                handler.postDelayed({ step(svc, m, idx + 1) }, s.duration.toLong())
+            }
+            "swipe" -> {
+                val path = Path().apply {
+                    moveTo(s.x1.toFloat(), s.y1.toFloat()); lineTo(s.x2.toFloat(), s.y2.toFloat())
+                }
+                svc.dispatchGesture(GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, s.duration.toLong())).build(),
+                    null, null)
+                handler.postDelayed({ step(svc, m, idx + 1) }, s.duration.toLong())
+            }
+            else -> step(svc, m, idx + 1)
+        }
+    }
+}
+EOF
+
+# ============ ACCESSIBILITY ============
+cat > $J/service/TouchAccessibility.kt << 'EOF'
+package com.toolmousepcm.service
+
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+
+class TouchAccessibility : AccessibilityService() {
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    companion object { @Volatile var instance: TouchAccessibility? = null }
+}
+EOF
+
+# ============ CURSOR ============
 cat > $J/cursor/CursorOverlay.kt << 'EOF'
 package com.toolmousepcm.cursor
 
 import android.content.Context
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
 import android.view.*
 
 class CursorOverlay(private val ctx: Context) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var view: View? = null
-    private var size = 48
-    private var style = 0
+    var size = 48; private set
+    var style = 0; private set
 
     fun show() {
         if (view != null) return
         val v = object : View(ctx) {
             override fun onDraw(canvas: Canvas) {
-                val p = Paint(Paint.ANTI_ALIAS_FLAG)
-                p.color = 0xFF00E5FF.toInt()
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = 4f
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF00E5FF.toInt(); style = Paint.Style.STROKE; strokeWidth = 4f
+                }
                 val r = width / 2f - 4f
                 when (style) {
                     0 -> canvas.drawCircle(width / 2f, height / 2f, r, p)
@@ -308,35 +524,68 @@ class CursorOverlay(private val ctx: Context) {
                 }
             }
         }
-        val lp = WindowManager.LayoutParams(
-            size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val lp = WindowManager.LayoutParams(size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 300; y = 300 }
-        wm.addView(v, lp)
-        view = v
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 300; y = 300 }
+        wm.addView(v, lp); view = v
     }
-
-    fun hide() {
-        view?.let { wm.removeView(it) }
-        view = null
-    }
-
-    fun resize(newSize: Int) {
-        size = newSize.coerceIn(24, 160)
+    fun hide() { view?.let { runCatching { wm.removeView(it) } }; view = null }
+    fun resize(s: Int) {
+        size = s.coerceIn(24, 200)
         view?.let {
             val lp = it.layoutParams as WindowManager.LayoutParams
-            lp.width = size; lp.height = size
-            wm.updateViewLayout(it, lp)
+            lp.width = size; lp.height = size; wm.updateViewLayout(it, lp)
         }
     }
-
     fun setStyle(s: Int) { style = s; view?.invalidate() }
 }
 EOF
 
-# ============ FLOATING SERVICE ============
+# ============ INPUT ============
+cat > $J/service/InputHelper.kt << 'EOF'
+package com.toolmousepcm.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
+import com.toolmousepcm.macro.Macro
+import com.toolmousepcm.macro.MacroRunner
+
+object InputHelper {
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun tap(x: Float, y: Float, duration: Long = 40) {
+        val svc = TouchAccessibility.instance ?: return
+        val path = Path().apply { moveTo(x, y) }
+        svc.dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(), null, null)
+    }
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long = 200) {
+        val svc = TouchAccessibility.instance ?: return
+        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        svc.dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(), null, null)
+    }
+    fun joystick(cx: Float, cy: Float, dx: Float, dy: Float, duration: Long = 120, onEnd: (() -> Unit)? = null) {
+        val svc = TouchAccessibility.instance ?: return
+        val path = Path().apply { moveTo(cx, cy); lineTo(cx + dx, cy + dy) }
+        svc.dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(),
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { onEnd?.invoke() }
+                override fun onCancelled(g: GestureDescription?) { onEnd?.invoke() }
+            }, handler)
+    }
+    fun runMacro(m: Macro) = MacroRunner.run(m, TouchAccessibility.instance)
+    fun stopMacro() = MacroRunner.stop()
+}
+EOF
+
+# ============ FLOATING SERVICE (THANH CÔNG CỤ NHỎ GỌN) ============
 cat > $J/service/FloatingService.kt << 'EOF'
 package com.toolmousepcm.service
 
@@ -344,23 +593,27 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
+import com.toolmousepcm.R
+import com.toolmousepcm.cursor.CursorOverlay
 import com.toolmousepcm.data.GameStore
-import org.json.JSONArray
-import org.json.JSONObject
+import com.toolmousepcm.macro.MacroStore
+import com.toolmousepcm.model.KeyConfig
 import kotlin.math.abs
 
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
-    private var panel: FrameLayout? = null
-    private var bubble: View? = null
+    private var toolbar: LinearLayout? = null
+    private var mappingRoot: FrameLayout? = null
     private var selected: TextView? = null
-    private var gameId: String? = null
-    private lateinit var root: FrameLayout
+    private var gameId: String = "default"
+    private var mouseSensitivity = 1f
+    private var pollingMs = 8L
+    private lateinit var cursor: CursorOverlay
+    private var collapsed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -368,32 +621,57 @@ class FloatingService : Service() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         startForeground(1, NotificationCompat.Builder(this, "tpc")
-            .setContentTitle("Tool Mouse Pro")
-            .setContentText("Trình đặt phím đang chạy • Hezpor")
+            .setContentTitle("Tool Mouse Pro").setContentText("Đang chạy • Hezpor")
             .setSmallIcon(android.R.drawable.ic_menu_edit).build())
+        cursor = CursorOverlay(this); cursor.show()
+        showToolbar()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val newGame = intent?.getStringExtra("gameId")
-        if (newGame != null) gameId = newGame
-        if (panel == null) openEditor()
+        intent?.getStringExtra("gameId")?.let { gameId = it }
         return START_STICKY
     }
 
-    private fun round(color: Int) = GradientDrawable().apply {
-        setColor(color); setCornerRadius(200f)
-        setStroke(4, 0xFF00E5FF.toInt())
+    // ============ THANH CÔNG CỤ DẢI DÀI, NHỎ, TRONG SUỐT ============
+    private fun showToolbar() {
+        if (toolbar != null) return
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = getDrawable(R.drawable.toolbar_bg)
+            setPadding(6, 4, 6, 4)
+            alpha = 0.85f
+        }
+        fun icon(t: String, action: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 15f; setTextColor(Color.WHITE)
+            setPadding(14, 6, 14, 6)
+            background = getDrawable(R.drawable.toolbar_btn)
+            setOnClickListener { action() }
+        }
+        bar.addView(icon("⛶") { toggleCollapse() })
+        bar.addView(icon("⌨") { toggleMapping() })
+        bar.addView(icon("🖱") { showMousePanel() })
+        bar.addView(icon("🎯") { InputHelper.stopMacro()
+            Toast.makeText(this, "Đã dừng macro", Toast.LENGTH_SHORT).show() })
+        bar.addView(icon("👁") { cursor.hide() })
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 40; y = 40 }
+
+        drag(bar, { lp.x.toFloat() to lp.y.toFloat() },
+            { x, y -> lp.x = x.toInt(); lp.y = y.toInt(); wm.updateViewLayout(bar, lp) }, {})
+        wm.addView(bar, lp)
+        toolbar = bar
     }
 
-    private fun chip(t: String, color: Int) = TextView(this).apply {
-        text = t; textSize = 14f; gravity = Gravity.CENTER
-        setTextColor(Color.WHITE); background = round(color)
-        setPadding(24, 16, 24, 16)
+    private fun toggleCollapse() {
+        collapsed = !collapsed
+        val bar = toolbar ?: return
+        if (collapsed) bar.visibility = View.GONE
+        else bar.visibility = View.VISIBLE
     }
-
-    private fun params(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(
-        w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.TOP or Gravity.START }
 
     private fun drag(v: View, pos: () -> Pair<Float, Float>,
                      move: (Float, Float) -> Unit, tap: () -> Unit) {
@@ -401,8 +679,8 @@ class FloatingService : Service() {
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val p = pos()
-                    sx = e.rawX; sy = e.rawY; dx = p.first - sx; dy = p.second - sy; moved = false
+                    val p = pos(); sx = e.rawX; sy = e.rawY
+                    dx = p.first - sx; dy = p.second - sy; moved = false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(e.rawX - sx) > 10 || abs(e.rawY - sy) > 10) moved = true
@@ -414,126 +692,196 @@ class FloatingService : Service() {
         }
     }
 
-    private fun addKey(type: String, name: String, x: Float, y: Float, size: Int = 0) {
-        val d = if (size > 0) size else if (type == "joy") 260 else 130
-        val v = chip(name, 0x88006978.toInt())
-        v.tag = type
-        root.addView(v, FrameLayout.LayoutParams(d, d))
-        v.x = x; v.y = y
-        drag(v, { v.x to v.y }, { nx, ny -> v.x = nx; v.y = ny }) {
-            selected?.background = round(0x88006978.toInt())
-            selected = v
-            v.background = round(0xCCFF2D75.toInt())
+    // ============ BẢNG CHUỘT ============
+    private fun showMousePanel() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = getDrawable(R.drawable.fox_menu_bg)
+            setPadding(40, 30, 40, 30)
         }
+        fun row(t: String, min: Int, max: Int, v: Int, onChange: (Int) -> Unit) {
+            val label = TextView(this).apply {
+                text = "$t: $v"; setTextColor(Color.WHITE); textSize = 13f
+            }
+            val seek = SeekBar(this).apply {
+                this.max = max - min; progress = v - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
+                        label.text = "$t: ${p + min}"; onChange(p + min)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            panel.addView(label); panel.addView(seek)
+        }
+        row("Độ nhạy (x10)", 2, 30, (mouseSensitivity * 10).toInt()) { mouseSensitivity = it / 10f }
+        row("Cỡ con trỏ", 24, 160, cursor.size) { cursor.resize(it) }
+        row("Kiểu con trỏ (0-2)", 0, 2, cursor.style) { cursor.setStyle(it) }
+        row("Polling (ms)", 1, 16, pollingMs.toInt()) { pollingMs = it.toLong() }
+
+        panel.addView(TextView(this).apply {
+            text = "🔗 Bluetooth / USB / OTG / Shizuku"
+            setTextColor(0xCCCCCCCC.toInt()); textSize = 12f; setPadding(0, 12, 0, 12)
+        })
+        panel.addView(TextView(this).apply {
+            text = "✕ Đóng"; setTextColor(Color.WHITE); textSize = 14f
+            gravity = android.view.Gravity.CENTER; setPadding(20, 14, 20, 14)
+            background = getDrawable(R.drawable.btn_neon)
+            setOnClickListener { removePanel() }
+        })
+
+        val c = FrameLayout(this).apply { addView(panel) }
+        val lp = WindowManager.LayoutParams(
+            (320 * resources.displayMetrics.density).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        removePanel()
+        wm.addView(c, lp); mappingRoot = c
+    }
+
+    private fun removePanel() {
+        mappingRoot?.let { runCatching { wm.removeView(it) } }
+        mappingRoot = null
+    }
+
+    // ============ TRÌNH ĐẶT PHÍM ============
+    private fun toggleMapping() {
+        if (mappingRoot != null) { closeEditor(); return }
+        openEditor()
+    }
+
+    private fun chipView(k: KeyConfig): TextView = TextView(this).apply {
+        text = k.name; textSize = 12f; gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = getDrawable(R.drawable.chip_bg)
+        setPadding(8, 8, 8, 8); tag = k
     }
 
     private fun openEditor() {
-        bubble?.let { runCatching { wm.removeView(it) } }
-        bubble = null
-
-        root = object : FrameLayout(this) {
+        val root = object : FrameLayout(this) {
             override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-                if (e.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (e.action == KeyEvent.ACTION_UP) closeEditor()
-                    return true
+                if (e.keyCode == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP) {
+                    closeEditor(); return true
                 }
                 val s = selected ?: return false
-                if (e.action == KeyEvent.ACTION_DOWN && s.tag == "key")
+                val k = s.tag as? KeyConfig ?: return false
+                if (e.action == KeyEvent.ACTION_DOWN && k.type == "key") {
+                    k.keyCode = e.keyCode
                     s.text = KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_")
+                    k.name = s.text.toString()
+                }
                 return true
             }
         }
-        root.setBackgroundColor(0x55000000)
+        root.setBackgroundColor(0x22000000)
 
-        val bar = LinearLayout(this)
+        // Thanh công cụ DẢI DÀI, NHỎ GỌN
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = getDrawable(R.drawable.toolbar_bg)
+            setPadding(8, 6, 8, 6)
+        }
         fun tool(t: String, action: () -> Unit) {
-            val b = chip(t, 0xEE222222.toInt())
-            b.setOnClickListener { action() }
-            bar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 12 })
+            val b = TextView(this).apply {
+                text = t; textSize = 12f; setTextColor(Color.WHITE)
+                setPadding(10, 6, 10, 6)
+                background = getDrawable(R.drawable.toolbar_btn)
+                setOnClickListener { action() }
+            }
+            bar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 4 })
         }
-        tool("+ Phím") { addKey("key", "?", 500f, 300f) }
-        tool("+ WASD") { addKey("joy", "W\nA S D", 200f, 500f) }
-        tool("+ Chuột L") { addKey("mouse", "LMB", 900f, 400f) }
-        tool("+ Chuột R") { addKey("mouse", "RMB", 1000f, 250f) }
-        tool("+ Tâm ngắm") { addKey("aim", "◎", 800f, 300f) }
-        tool("+ Nhảy") { addKey("key", "SPACE", 1100f, 550f) }
-        tool("+ Cuộn") { addKey("scroll", "⇅", 1200f, 400f) }
-        tool("+ Free Look") { addKey("free", "FREE", 350f, 250f) }
-        tool("+ Macro") { addKey("macro", "M1", 350f, 400f) }
 
-        fun resize(step: Int) {
-            val v = selected ?: return
-            val p = v.layoutParams
-            p.width = (p.width + step).coerceIn(80, 420)
-            p.height = p.width
-            v.layoutParams = p
-        }
-        tool("To +") { resize(20) }
-        tool("Nhỏ −") { resize(-20) }
-        tool("Xóa") { selected?.let { root.removeView(it) }; selected = null }
-        tool("💾 Lưu & Đóng") { closeEditor() }
+        tool("+Phím")   { addKey(root, KeyConfig("key",   "?",     500f, 300f, 110)) }
+        tool("+WASD")   { addKey(root, KeyConfig("joy",   "WASD",  200f, 500f, 240)) }
+        tool("+LMB")    { addKey(root, KeyConfig("mouse", "LMB",   900f, 400f, 110)) }
+        tool("+RMB")    { addKey(root, KeyConfig("mouse", "RMB",  1000f, 250f, 110)) }
+        tool("+Ngắm")   { addKey(root, KeyConfig("aim",   "◎",     800f, 300f, 110)) }
+        tool("+Nhảy")   { addKey(root, KeyConfig("key",   "SPC",  1100f, 550f, 110)) }
+        tool("+Cuộn")   { addKey(root, KeyConfig("scroll","⇅",    1200f, 400f, 110)) }
+        tool("+Xoay")   { addKey(root, KeyConfig("rotate","360°",  400f, 250f, 110)) }
+        tool("+Free")   { addKey(root, KeyConfig("free",  "FREE",  350f, 400f, 110)) }
+        tool("+Macro")  { addKey(root, KeyConfig("macro", "M1",    350f, 550f, 110)) }
+        tool("+Nhóm")   { addKey(root, KeyConfig("group", "G",     500f, 550f, 110)) }
+        tool("➕")      { sizeStep(20) }
+        tool("➖")      { sizeStep(-20) }
+        tool("🗑")      { selected?.let { root.removeView(it) }; selected = null }
+        tool("💾")      { closeEditor() }
 
         val scroll = HorizontalScrollView(this).apply {
-            setPadding(24, 24, 24, 24)
-            addView(bar)
+            isHorizontalScrollBarEnabled = false; addView(bar)
         }
         root.addView(scroll, FrameLayout.LayoutParams(-2, -2,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 12 })
 
-        val saved = CommonData.mapping(this, gameId)
-        runCatching {
-            val a = JSONArray(saved)
-            for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i)
-                addKey(o.getString("t"), o.getString("n"),
-                    o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.optInt("s"))
+        GameStore.mapping(this, gameId).forEach { addKey(root, it) }
+
+        wm.addView(root, WindowManager.LayoutParams(
+            -2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; width = -1; height = -1 })
+        mappingRoot = root
+    }
+
+    private fun addKey(root: FrameLayout, k: KeyConfig) {
+        val v = chipView(k)
+        v.layoutParams = FrameLayout.LayoutParams(k.size, k.size)
+        v.x = k.x; v.y = k.y
+        root.addView(v)
+        drag(v, { v.x to v.y }, { nx, ny -> v.x = nx; v.y = ny; k.x = nx; k.y = ny }) {
+            (selected?.tag as? KeyConfig)?.let { selected?.background = getDrawable(R.drawable.chip_bg) }
+            selected = v; v.background = getDrawable(R.drawable.chip_selected)
+        }
+        v.setOnClickListener {
+            when (k.type) {
+                "key", "mouse", "aim" ->
+                    InputHelper.tap(v.x + v.width / 2f, v.y + v.height / 2f)
+                "scroll" -> InputHelper.swipe(
+                    v.x + v.width / 2f, v.y + v.height / 2f,
+                    v.x + v.width / 2f, v.y + v.height / 2f - 100, 120)
+                "rotate" -> {
+                    val cx = v.x + v.width / 2f; val cy = v.y + v.height / 2f
+                    InputHelper.swipe(cx + 80f, cy, cx, cy + 80f, 200)
+                }
+                "joystick" -> InputHelper.joystick(
+                    v.x + v.width / 2f, v.y + v.height / 2f, 40f, 0f, 100)
+                "macro" -> MacroStore.list(this).firstOrNull { it.id == k.macroId }
+                    ?.let { InputHelper.runMacro(it) }
             }
         }
+    }
 
-        wm.addView(root, params(-1, -1, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN))
-        root.isFocusableInTouchMode = true
-        root.requestFocus()
-        panel = root
+    private fun sizeStep(step: Int) {
+        val v = selected ?: return
+        val k = v.tag as? KeyConfig ?: return
+        k.size = (k.size + step).coerceIn(80, 400)
+        val p = v.layoutParams; p.width = k.size; p.height = k.size; v.layoutParams = p
     }
 
     private fun closeEditor() {
-        val p = panel ?: return
-        val a = JSONArray()
-        for (i in 0 until p.childCount) {
-            val v = p.getChildAt(i) as? TextView ?: continue
-            a.put(JSONObject().put("t", v.tag).put("n", v.text.toString())
-                .put("s", v.layoutParams.width)
-                .put("x", v.x.toDouble()).put("y", v.y.toDouble()))
+        val root = mappingRoot ?: return
+        val keys = mutableListOf<KeyConfig>()
+        for (i in 0 until root.childCount) {
+            val v = root.getChildAt(i) as? TextView ?: continue
+            val k = v.tag as? KeyConfig ?: continue
+            k.x = v.x; k.y = v.y; k.size = v.layoutParams.width; keys += k
         }
-        CommonData.saveMapping(this, gameId, a.toString())
-        runCatching { wm.removeView(p) }
-        panel = null; selected = null
-        stopSelf()
+        GameStore.saveMapping(this, gameId, keys)
+        runCatching { wm.removeView(root) }
+        mappingRoot = null; selected = null
     }
 
     override fun onDestroy() {
-        panel?.let { runCatching { wm.removeView(it) } }
-        bubble?.let { runCatching { wm.removeView(it) } }
-        super.onDestroy()
-    }
-}
-
-// Helper để dùng gameId khi service không truyền
-object CommonData {
-    fun mapping(c: android.content.Context, gameId: String?): String {
-        val id = gameId ?: "default"
-        return c.getSharedPreferences("map_$id", android.content.Context.MODE_PRIVATE)
-            .getString("keys", "[]") ?: "[]"
-    }
-    fun saveMapping(c: android.content.Context, gameId: String?, json: String) {
-        val id = gameId ?: "default"
-        c.getSharedPreferences("map_$id", android.content.Context.MODE_PRIVATE)
-            .edit().putString("keys", json).apply()
+        toolbar?.let { runCatching { wm.removeView(it) } }
+        mappingRoot?.let { runCatching { wm.removeView(it) } }
+        cursor.hide(); super.onDestroy()
     }
 }
 EOF
 
-# ============ GAME ACTIVITY (MENU CÁO 9 ĐUÔI) ============
+# ============ GAME ACTIVITY (CÁO 9 ĐUÔI) ============
 cat > $J/GameActivity.kt << 'EOF'
 package com.toolmousepcm
 
@@ -548,162 +896,180 @@ import androidx.core.content.ContextCompat
 import com.toolmousepcm.cursor.CursorOverlay
 import com.toolmousepcm.model.Game
 import com.toolmousepcm.service.FloatingService
-import com.toolmousepcm.service.CommonData
 
 class GameActivity : AppCompatActivity() {
-
     private lateinit var game: Game
     private lateinit var overlay: CursorOverlay
-    private var sensitivity = 1.0f
-
+    private var cursorStyle = 0
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun neonBtn(t: String, action: () -> Unit) = Button(this).apply {
-        text = t
-        setTextColor(Color.WHITE)
-        textSize = 16f
+        text = t; setTextColor(Color.WHITE); textSize = 14f
         background = ContextCompat.getDrawable(this@GameActivity, R.drawable.btn_neon)
         setOnClickListener { action() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        game = Game(
-            intent.getStringExtra("id") ?: "",
+        game = Game(intent.getStringExtra("id") ?: "",
             intent.getStringExtra("name") ?: "Game",
-            intent.getStringExtra("pkg") ?: ""
-        )
+            intent.getStringExtra("pkg") ?: "")
 
-        // Nền gradient neon xanh trong suốt
         val bg = object : View(this) {
             override fun onDraw(canvas: android.graphics.Canvas) {
                 val p = android.graphics.Paint().apply {
-                    shader = android.graphics.LinearGradient(
-                        0f, 0f, width.toFloat(), height.toFloat(),
+                    shader = android.graphics.LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
                         intArrayOf(0xFF001428.toInt(), 0xFF006B8F.toInt(), 0xFF001428.toInt()),
                         null, android.graphics.Shader.TileMode.CLAMP)
                 }
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
             }
         }
-
         val root = FrameLayout(this)
         root.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
-        // Cáo 9 đuôi (dùng avatar)
+        // Cáo 9 đuôi
         val foxId = resources.getIdentifier("avatar", "drawable", packageName)
-        val fox = ImageView(this).apply {
+        root.addView(ImageView(this).apply {
             if (foxId != 0) setImageResource(foxId)
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0x00000000)
-        }
-        root.addView(fox, FrameLayout.LayoutParams(dp(220), dp(220)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-            topMargin = dp(20)
+        }, FrameLayout.LayoutParams(dp(240), dp(240)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP; topMargin = dp(20)
         })
 
-        // Tiêu đề
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "🦊 ${game.name}\nTOOL MOUSE PRO"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setShadowLayer(20f, 0f, 0f, 0xFF00E5FF.toInt())
-        }
-        root.addView(title, FrameLayout.LayoutParams(-1, -2).apply {
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-            topMargin = dp(250)
+        }, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP; topMargin = dp(270)
         })
 
-        // Bảng menu chức năng
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(this@GameActivity, R.drawable.fox_menu_bg)
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(20), dp(16), dp(20), dp(16))
         }
-
-        val btnResume = neonBtn("▶ CHƠI / TIẾP TỤC") {
-            // Bật overlay mapping
+        panel.addView(neonBtn("▶ CHƠI / TIẾP TỤC") {
             val i = Intent(this, FloatingService::class.java).putExtra("gameId", game.id)
             ContextCompat.startForegroundService(this, i)
-            // Chuyển sang game nếu có package
-            if (game.packageName.isNotBlank()) {
-                val launch = packageManager.getLaunchIntentForPackage(game.packageName)
-                if (launch != null) startActivity(launch)
-            }
+            if (game.packageName.isNotBlank())
+                packageManager.getLaunchIntentForPackage(game.packageName)?.let { startActivity(it) }
             finish()
-        }
-        panel.addView(btnResume)
-
+        })
         panel.addView(neonBtn("⌨ Gán phím") {
-            val i = Intent(this, FloatingService::class.java).putExtra("gameId", game.id)
-            ContextCompat.startForegroundService(this, i)
+            ContextCompat.startForegroundService(this,
+                Intent(this, FloatingService::class.java).putExtra("gameId", game.id))
         })
-
-        panel.addView(neonBtn("🖱 Cài chuột (độ nhạy / con trỏ)") {
-            val lp = panel.getChildAt(panel.childCount - 1).layoutParams
-            val seek = SeekBar(this).apply {
-                max = 30
-                progress = (sensitivity * 10).toInt()
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
-                        sensitivity = (p / 10f).coerceAtLeast(0.2f)
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar) {}
-                    override fun onStopTrackingTouch(s: SeekBar) {}
-                })
-            }
-            panel.addView(seek, lp)
+        panel.addView(neonBtn("🎯 Quản lý Macro") {
+            startActivity(Intent(this, MacroActivity::class.java))
         })
-
-        panel.addView(neonBtn("⟲ Xoay kiểu con trỏ") {
-            // Xoay qua 3 kiểu (vòng tròn, vuông, tâm ngắm)
-            cursorStyle = (cursorStyle + 1) % 3
-            overlay.setStyle(cursorStyle)
+        panel.addView(neonBtn("🖱 Cài chuột") {
+            Toast.makeText(this, "Dùng nút 🖱 trên thanh công cụ", Toast.LENGTH_LONG).show()
         })
-
-        panel.addView(neonBtn("🎯 Macro (chạm • vuốt • chờ)") {
-            Toast.makeText(this, "Macro: thêm bước bằng nút 'Macro' trong trình đặt phím", Toast.LENGTH_LONG).show()
+        panel.addView(neonBtn("⟲ Đổi kiểu con trỏ") {
+            cursorStyle = (cursorStyle + 1) % 3; overlay.setStyle(cursorStyle)
         })
+        panel.addView(neonBtn("← Quay lại") { finish() })
 
-        panel.addView(neonBtn("← Quay lại danh sách game") { finish() })
-
-        val scroll = ScrollView(this).apply { addView(panel) }
-        root.addView(scroll, FrameLayout.LayoutParams(dp(340), -2).apply {
-            gravity = Gravity.CENTER
-        })
+        root.addView(ScrollView(this).apply { addView(panel) },
+            FrameLayout.LayoutParams(dp(360), -2).apply { gravity = Gravity.CENTER })
 
         setContentView(root)
+        overlay = CursorOverlay(this); overlay.show()
+    }
+    override fun onDestroy() { overlay.hide(); super.onDestroy() }
+}
+EOF
 
-        overlay = CursorOverlay(this)
-        overlay.show()
+# ============ MACRO ACTIVITY ============
+cat > $J/MacroActivity.kt << 'EOF'
+package com.toolmousepcm
+
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.toolmousepcm.macro.Macro
+import com.toolmousepcm.macro.MacroStep
+import com.toolmousepcm.macro.MacroStore
+
+class MacroActivity : AppCompatActivity() {
+    private lateinit var listBox: LinearLayout
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun btn(t: String, action: () -> Unit) = Button(this).apply {
+        text = t; setTextColor(Color.WHITE); textSize = 14f
+        background = ContextCompat.getDrawable(this, R.drawable.btn_neon)
+        setOnClickListener { action() }
     }
 
-    private var cursorStyle = 0
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20))
+            setBackgroundColor(0xFF001428.toInt())
+        }
+        root.addView(TextView(this).apply {
+            text = "🎯 QUẢN LÝ MACRO"; textSize = 20f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        })
+        root.addView(btn("➕ Tạo macro mới") {
+            MacroStore.addOrUpdate(this, Macro(name = "Macro ${MacroStore.list(this).size + 1}",
+                steps = mutableListOf(MacroStep("tap", 500, 500, 500, 500, 100),
+                    MacroStep("wait", duration = 200))))
+            refresh()
+        })
+        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(ScrollView(this).apply { addView(listBox) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root); refresh()
+    }
 
-    override fun onDestroy() {
-        overlay.hide()
-        super.onDestroy()
+    private fun refresh() {
+        listBox.removeAllViews()
+        MacroStore.list(this).forEach { m ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ContextCompat.getDrawable(this@MacroActivity, R.drawable.chip_bg)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            row.addView(TextView(this).apply {
+                text = "${m.name} — ${m.steps.size} bước — kiểu: ${m.trigger}"
+                setTextColor(Color.WHITE); textSize = 14f
+            })
+            val btns = LinearLayout(this)
+            btns.addView(btn("▶ Chạy") { com.toolmousepcm.macro.MacroRunner.run(
+                m, com.toolmousepcm.service.TouchAccessibility.instance) })
+            btns.addView(btn("⏹ Dừng") { com.toolmousepcm.macro.MacroRunner.stop() })
+            btns.addView(btn("🗑 Xóa") { MacroStore.remove(this, m.id); refresh() })
+            row.addView(btns)
+            listBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
     }
 }
 EOF
 
-# ============ MAIN ACTIVITY ============
+# ============ MAIN ACTIVITY (CHỌN GAME TỪ DANH SÁCH APP) ============
 cat > $J/MainActivity.kt << 'EOF'
 package com.toolmousepcm
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
+import android.view.Gravityimport android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
 import com.toolmousepcm.data.GameStore
 import com.toolmousepcm.model.Game
 import com.toolmousepcm.permission.ShizukuHelper
@@ -715,8 +1081,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swNotify: SwitchCompat
     private lateinit var swOverlay: SwitchCompat
     private lateinit var gameList: LinearLayout
-    private lateinit var nameInput: EditText
-    private lateinit var pkgInput: EditText
+    private var video: VideoView? = null
+    private var panelRoot: FrameLayout? = null
 
     private val listener = Shizuku.OnRequestPermissionResultListener { code, _ ->
         if (code == ShizukuHelper.REQ_CODE) refreshStatus()
@@ -766,38 +1132,23 @@ class MainActivity : AppCompatActivity() {
         }
         swOverlay = toggle(permPage, "Quyền xuất hiện trên cùng") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                android.net.Uri.parse("package:$packageName")))
+                Uri.parse("package:$packageName")))
             refreshStatus()
         }
+        permPage.addView(Button(this).apply {
+            text = "⚙ Bật dịch vụ trợ năng (bắt buộc cho Macro/chạm)"
+            setTextColor(Color.WHITE)
+            background = box(0x88000000.toInt())
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }, gap())
 
         // Trang 2: Game của tôi
         val gamePage = column()
-        nameInput = EditText(this).apply {
-            hint = "Tên game (VD: Liên Quân)"
-            setTextColor(Color.WHITE); setHintTextColor(0x88FFFFFF.toInt())
-            background = box(0x88000000.toInt())
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        pkgInput = EditText(this).apply {
-            hint = "Package (VD: com.tencent.ig) — có thể để trống"
-            setTextColor(Color.WHITE); setHintTextColor(0x88FFFFFF.toInt())
-            background = box(0x88000000.toInt())
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        gamePage.addView(nameInput, gap())
-        gamePage.addView(pkgInput, gap())
         gamePage.addView(Button(this).apply {
-            text = "➕ THÊM GAME"
-            setTextColor(Color.WHITE)
+            text = "➕ THÊM GAME (chọn từ app đã cài)"
+            setTextColor(Color.WHITE); textSize = 15f
             background = box(0xEE007C91.toInt())
-            setOnClickListener {
-                val n = nameInput.text.toString().trim()
-                val p = pkgInput.text.toString().trim()
-                if (n.isEmpty()) { toast("Nhập tên game"); return@setOnClickListener }
-                GameStore.add(this@MainActivity, n, p)
-                nameInput.text.clear(); pkgInput.text.clear()
-                refreshGames()
-            }
+            setOnClickListener { pickApp() }
         }, gap())
         gameList = column()
         gamePage.addView(gameList)
@@ -805,8 +1156,10 @@ class MainActivity : AppCompatActivity() {
         // Trang 3: Thông tin
         val infoPage = column()
         infoPage.addView(label("🦊 TOOL MOUSE PRO\nNgười tạo: Hezpor\n\n" +
-            "Mapping phím chuột → chạm/vuốt Android\n" +
-            "Kết nối Bluetooth / USB / OTG / Shizuku", 16f))
+            "• Mapping phím chuột → chạm/vuốt Android\n" +
+            "• Kết nối Bluetooth / USB / OTG / Shizuku\n" +
+            "• Macro đa bước, xoay 360°, free look, cuộn\n" +
+            "• Polling rate, độ nhạy, kiểu con trỏ", 15f))
 
         val pages = listOf(permPage, gamePage, infoPage)
         val names = listOf("🔑 Quyền", "🎮 Game", "ℹ Thông tin")
@@ -818,13 +1171,11 @@ class MainActivity : AppCompatActivity() {
         if (avatarId != 0) menu.addView(ImageView(this).apply {
             setImageResource(avatarId)
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = box(Color.WHITE)
-            clipToOutline = true
+            background = box(Color.WHITE); clipToOutline = true
         }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         menu.addView(label("TOOL MOUSE PRO\nby Hezpor", 14f).apply {
             setShadowLayer(16f, 0f, 0f, 0xFF00E5FF.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(10))
+            gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(10))
         })
 
         val tabs = mutableListOf<TextView>()
@@ -839,8 +1190,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 setOnClickListener { show(n) }
             }
-            tabs.add(tab)
-            menu.addView(tab, gap())
+            tabs.add(tab); menu.addView(tab, gap())
         }
         show(0)
 
@@ -854,16 +1204,8 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, -1, 1f))
 
         val root = FrameLayout(this)
-        val bgId = resources.getIdentifier("bg", "raw", packageName)
-        if (bgId != 0) {
-            val vv = VideoView(this)
-            vv.setVideoURI(android.net.Uri.parse("android.resource://$packageName/$bgId"))
-            vv.setOnPreparedListener { mp ->
-                mp.isLooping = true
-                vv.start()
-            }
-            root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        }
+        root.setBackgroundColor(Color.BLACK)
+        video = setupVideo(root)
         root.addView(panel)
         setContentView(root)
 
@@ -871,13 +1213,96 @@ class MainActivity : AppCompatActivity() {
         refreshGames()
     }
 
+    // ============ VIDEO FULL MÀN HÌNH KHÔNG LÒI VIỀN ============
+    private fun setupVideo(root: FrameLayout): VideoView? {
+        val bgId = resources.getIdentifier("bg", "raw", packageName)
+        if (bgId == 0) return null
+        val vv = VideoView(this)
+        vv.setBackgroundColor(Color.BLACK)
+        if (Build.VERSION.SDK_INT >= 26) vv.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+        vv.setVideoURI(Uri.parse("android.resource://$packageName/$bgId"))
+        vv.setOnPreparedListener { mp ->
+            mp.isLooping = true
+            mp.setVolume(0f, 0f)
+            val vw = vv.width.coerceAtLeast(1).toFloat()
+            val vh = vv.height.coerceAtLeast(1).toFloat()
+            val vRatio = vw / vh
+            val sRatio = root.width.toFloat() / root.height.toFloat()
+            // CENTER_CROP: phủ kín, không lòi viền đen
+            if (vRatio > sRatio) { vv.scaleX = vRatio / sRatio; vv.scaleY = 1f }
+            else { vv.scaleX = 1f; vv.scaleY = sRatio / vRatio }
+            vv.start()
+        }
+        root.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.post {
+            vv.requestLayout()
+            vv.setOnPreparedListener { mp ->
+                mp.isLooping = true; mp.setVolume(0f, 0f)
+                val vw = mp.videoWidth.coerceAtLeast(1).toFloat()
+                val vh = mp.videoHeight.coerceAtLeast(1).toFloat()
+                val vRatio = vw / vh
+                val sRatio = root.width.toFloat() / root.height.toFloat()
+                if (vRatio > sRatio) { vv.scaleX = vRatio / sRatio; vv.scaleY = 1f }
+                else { vv.scaleX = 1f; vv.scaleY = sRatio / vRatio }
+                vv.start()
+            }
+        }
+        return vv
+    }
+
+    // ============ CHỌN GAME TỪ APP ĐÃ CÀI ============
+    private fun pickApp() {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(intent, 0)
+            .sortedBy { it.loadLabel(pm).toString().lowercase() }
+        if (apps.isEmpty()) { toast("Không tìm thấy app nào"); return }
+
+        val names = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
+        val pkgs = apps.map { it.activityInfo.packageName }
+
+        val listView = ListView(this).apply {
+            adapter = ArrayAdapter(this@MainActivity,
+                android.R.layout.simple_list_item_1, names)
+            setOnItemClickListener { _, _, pos, _ ->
+                val name = names[pos]; val pkg = pkgs[pos]
+                val existing = GameStore.list(this@MainActivity)
+                if (existing.any { it.packageName == pkg }) {
+                    toast("Game này đã có trong danh sách")
+                } else {
+                    GameStore.add(this@MainActivity, name, pkg)
+                    refreshGames(); toast("Đã thêm: $name")
+                    (parent as? FrameLayout)?.removeView(this)
+                    panelRoot?.let { runCatching { (it.parent as? ViewGroup)?.removeView(it) } }
+                }
+            }
+        }
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(0xCC000000.toInt())
+            addView(listView, FrameLayout.LayoutParams(-1, -1).apply {
+                margins = dp(40)
+            })
+        }
+        val lp = WindowManager.LayoutParams(
+            -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        wm.addView(container, lp)
+        panelRoot = container
+        listView.setOnItemLongClickListener { _, _, _, _ ->
+            runCatching { wm.removeView(container) }; panelRoot = null; true
+        }
+    }
+
     private fun refreshGames() {
         gameList.removeAllViews()
         val list = GameStore.list(this)
         if (list.isEmpty()) {
-            gameList.addView(label("Chưa có game nào. Thêm ở trên 👆", 14f).apply {
-                setPadding(0, dp(12), 0, 0)
-                setTextColor(0x88FFFFFF.toInt())
+            gameList.addView(label("Chưa có game nào. Nhấn ➕ THÊM GAME để chọn 👆", 13f).apply {
+                setPadding(0, dp(12), 0, 0); setTextColor(0x88FFFFFF.toInt())
             })
             return
         }
@@ -887,18 +1312,14 @@ class MainActivity : AppCompatActivity() {
                 background = box(0x88000000.toInt())
                 setPadding(dp(12), dp(10), dp(12), dp(10))
             }
-            row.addView(label(g.name, 16f), LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label(g.name, 15f), LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(Button(this).apply {
-                text = "▶ CHƠI"
-                textSize = 13f
-                setTextColor(Color.WHITE)
+                text = "▶ CHƠI"; textSize = 13f; setTextColor(Color.WHITE)
                 background = box(0xEE007C91.toInt())
                 setOnClickListener { launchGame(g) }
             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
             row.addView(Button(this).apply {
-                text = "🗑"
-                textSize = 13f
-                setTextColor(Color.WHITE)
+                text = "🗑"; textSize = 13f; setTextColor(Color.WHITE)
                 background = box(0xEEAA2233.toInt())
                 setOnClickListener { GameStore.remove(this@MainActivity, g.id); refreshGames() }
             }, LinearLayout.LayoutParams(-2, -2))
@@ -908,20 +1329,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchGame(g: Game) {
         startActivity(Intent(this, GameActivity::class.java).apply {
-            putExtra("id", g.id)
-            putExtra("name", g.name)
-            putExtra("pkg", g.packageName)
+            putExtra("id", g.id); putExtra("name", g.name); putExtra("pkg", g.packageName)
         })
     }
 
-    override fun onResume() { super.onResume(); refreshStatus() }
+    override fun onResume() {
+        super.onResume()
+        video?.start()
+        refreshStatus()
+    }
 
     private fun notifyOk() =
         androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
-        super.onRequestPermissionsResult(code, p, r)
-        refreshStatus()
+        super.onRequestPermissionsResult(code, p, r); refreshStatus()
     }
 
     private fun refreshStatus() {
@@ -939,7 +1361,7 @@ class MainActivity : AppCompatActivity() {
 }
 EOF
 
-# ============ TÀI NGUYÊN (ảnh + video) ============
+# ============ TÀI NGUYÊN ============
 VID=$(find . -path ./app -prune -o -path ./.git -prune -o -type f -iname '*.mp4' -print | sort | head -n 1)
 IMG=$(find . -path ./app -prune -o -path ./.git -prune -o -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) -print | sort | head -n 1)
 
@@ -954,4 +1376,4 @@ if head -c 4 "$IMG" | grep -q PNG; then EXT=png; else EXT=jpg; fi
 rm -f $R/drawable-nodpi/avatar.*
 cp "$IMG" $R/drawable-nodpi/avatar.$EXT
 
-echo "✅ Xong! Tất cả file đã được tạo."
+echo "✅ Xong v3!"
