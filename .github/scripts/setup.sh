@@ -1,9 +1,52 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
+# =========================================================
+# [0] ANDROID SDK SETUP (FIX CHÍNH)
+# =========================================================
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+echo "▶ ANDROID_HOME = $ANDROID_HOME"
+
+mkdir -p "$ANDROID_HOME/cmdline-tools"
+
+# Tải commandline-tools nếu thiếu
+if [ ! -d "$ANDROID_HOME/cmdline-tools/latest" ]; then
+    echo "▶ Downloading Android cmdline-tools..."
+    CMDLINE_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+    TMP_ZIP="/tmp/cmdline-tools.zip"
+    curl -fsSL -o "$TMP_ZIP" "$CMDLINE_URL"
+    unzip -q "$TMP_ZIP" -d "$ANDROID_HOME/cmdline-tools"
+    mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+    rm -f "$TMP_ZIP"
+fi
+
+# Cấp quyền + chấp nhận license
+chmod +x "$ANDROID_HOME/cmdline-tools/latest/bin/"* || true
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+
+# Cài platform + build-tools khớp compileSdk 34
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install --sdk_root="$ANDROID_HOME" \
+    "platform-tools" \
+    "platforms;android-34" \
+    "build-tools;34.0.0" >/dev/null
+
+echo "✅ Android SDK ready at $ANDROID_HOME"
+
+# =========================================================
+# [1] TẠO CẤU TRÚC THƯ MỤC
+# =========================================================
 mkdir -p app/src/main/java/com/toolmousepcm/{service,cursor,otg,permission}
 mkdir -p app/src/main/res/{values,xml}
 mkdir -p .github/scripts
+
+# =========================================================
+# [2] local.properties (FIX Gradle không tìm thấy SDK)
+# =========================================================
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+echo "▶ Wrote local.properties → sdk.dir=$ANDROID_HOME"
 
 # ===================== settings.gradle.kts =====================
 cat > settings.gradle.kts << 'EOF'
