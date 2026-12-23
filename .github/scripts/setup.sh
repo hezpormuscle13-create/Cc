@@ -2307,4 +2307,262 @@ private fun AppCompatActivity.perfPage() = page {
     title("HIỆU NĂNG (máy sẽ nóng hơn)")
     line("High Perf BẬT" to { sh(BOOST) }, "TẮT" to { sh(NORMAL) })
     line("Ép GPU BẬT" to { sh("service call SurfaceFlinger 1008 i32 1 >/dev/null") },
-        "TẮT" to { sh("service call SurfaceFlinger 1008 i32 0 >/dev/
+        "TẮT" to { sh("service call SurfaceFlinger 1008 i32 0 >/dev/            "TẮT" to { sh("service call SurfaceFlinger 1008 i32 0 >/dev/
+EOF
+rm -f app/src/main/java/com/toolmousepcm/ToolPages.ktEOF
+rm -f app/src/main/java/com/toolmousepcm/ToolPages.kt
+# ================= HEZFOX PCM: DÁN NỐI VÀO CUỐI FILE CŨ =================
+cat > app/src/main/java/com/toolmousepcm/ToolsActivity.kt << 'EOF'
+package com.toolmousepcm
+
+import android.graphics.Color
+import android.os.*
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.toolmousepcm.data.GameStore
+import com.toolmousepcm.permission.ShizukuHelper
+import com.toolmousepcm.service.InputHelper
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
+class ToolsActivity : AppCompatActivity() {
+    private lateinit var page: LinearLayout
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun show(s: String) {
+        AlertDialog.Builder(this).setMessage(s.ifBlank { "Đã chạy" }).setPositiveButton("OK", null).show()
+    }
+    private fun sh(cmd: String, done: (String) -> Unit = { toast(it.ifBlank { "Đã áp dụng" }.take(200)) }) {
+        if (!ShizukuHelper.hasPermission()) { toast("Cần cấp quyền Shizuku"); return }
+        thread {
+            val out = InputHelper.output("{ $cmd\n} 2>&1")
+            main.post { done(out?.trim() ?: "Lỗi khi chạy lệnh") }
+        }
+    }
+    private fun games(f: (String) -> String) {
+        val c = GameStore.list(this).joinToString("; ") { f(it.packageName) }
+        if (c.isEmpty()) toast("Hãy thêm game ở mục Game trước") else sh(c)
+    }
+    private fun title(t: String) = page.addView(TextView(this).apply {
+        text = t; textSize = 16f; setTextColor(0xFF1EA7FF.toInt()); setPadding(0, 32, 0, 8)
+    })
+    private fun buttons(vararg items: Pair<String, () -> Unit>) {
+        val row = LinearLayout(this)
+        items.forEach { (n, a) ->
+            row.addView(Button(this).apply { text = n; setOnClickListener { a() } },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        page.addView(row)
+    }
+    private fun field(h: String, lines: Int = 1) = EditText(this).apply {
+        hint = h; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+        minLines = lines; page.addView(this)
+    }
+    private fun slider(name: String, key: String, max: Int, def: Int) {
+        val p = getSharedPreferences("mouse", MODE_PRIVATE)
+        val t = TextView(this).apply { setTextColor(Color.WHITE); text = "$name: ${p.getInt(key, def)}" }
+        page.addView(t)
+        page.addView(SeekBar(this).apply {
+            this.max = max; progress = p.getInt(key, def)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) {
+                    t.text = "$name: $v"; p.edit().putInt(key, v).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        })
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(64, 24, 64, 64) }
+        setContentView(ScrollView(this).apply { setBackgroundColor(0xFF07111F.toInt()); addView(page) })
+        when (intent.getIntExtra("tab", 0)) {
+            0 -> optimizer()
+            1 -> mousePage()
+            2 -> screenPage()
+            else -> modulePage()
+        }
+    }
+
+    // ===== OPTIMIZER: FIX LAG, TĂNG HIỆU NĂNG =====
+    private fun anim(v: String) = listOf("window_animation_scale", "transition_animation_scale",
+        "animator_duration_scale").joinToString("; ") { "settings put global $it $v" }
+    private fun perf(on: Boolean) = "cmd power set-fixed-performance-mode-enabled $on"
+    private fun dns(h: String) = sh("settings put global private_dns_specifier $h; " +
+        "settings put global private_dns_mode hostname")
+
+    private fun optimizer() {
+        title("HỒ SƠ CÓ SẴN")
+        buttons("TIẾT KIỆM PIN" to { sh("${perf(false)}; settings put global low_power 1; ${anim("1.0")}") },
+            "CÂN BẰNG" to { sh("${perf(false)}; settings put global low_power 0; ${anim("0.5")}") },
+            "TỐI ĐA" to { sh("${perf(true)}; settings put global low_power 0; ${anim("0.5")}; am kill-all") })
+        title("GIẢM LAG")
+        buttons("DỌN RAM" to { sh("am kill-all") }, "DỌN CACHE" to { sh("pm trim-caches 999G") })
+        buttons("ÉP GPU RENDER" to { sh("service call SurfaceFlinger 1008 i32 1") },
+            "TẮT ÉP GPU" to { sh("service call SurfaceFlinger 1008 i32 0") })
+        title("BỎ BÓP XUNG NHIỆT (máy sẽ nóng hơn, không nên chơi lâu)")
+        buttons("BẬT" to { sh("cmd thermalservice override-status 0") },
+            "TRẢ LẠI" to { sh("cmd thermalservice reset") })
+        title("GAME MODE (game đã thêm)")
+        buttons("HIỆU NĂNG" to { games { "cmd game mode performance $it" } },
+            "CHUẨN" to { games { "cmd game mode standard $it" } })
+        title("MẠNG (DNS)")
+        buttons("CLOUDFLARE" to { dns("one.one.one.one") }, "GOOGLE" to { dns("dns.google") },
+            "TỰ ĐỘNG" to { sh("settings put global private_dns_mode opportunistic") })
+        title("KHÔI PHỤC")
+        buttons("MẶC ĐỊNH TẤT CẢ" to { sh("${perf(false)}; ${anim("1.0")}; " +
+            "service call SurfaceFlinger 1008 i32 0; cmd thermalservice reset; " +
+            "settings put global low_power 0; settings put global private_dns_mode opportunistic") })
+    }
+
+    // ===== TOOL CHUỘT =====
+    private fun mousePage() {
+        title("TỐC ĐỘ CON TRỎ HỆ THỐNG")
+        buttons("-3" to { sh("settings put system pointer_speed -3") },
+            "0" to { sh("settings put system pointer_speed 0") },
+            "3" to { sh("settings put system pointer_speed 3") },
+            "7" to { sh("settings put system pointer_speed 7") })
+        title("ĐỘ NHẠY KHI CHƠI (100 = chuẩn)")
+        slider("Nhạy X", "sx", 1000, 100); slider("Nhạy Y", "sy", 1000, 100)
+        title("HZ CHUỘT")
+        val p = getSharedPreferences("mouse", MODE_PRIVATE)
+        fun hz(v: Int) { p.edit().putInt("hz", v).apply(); toast("Đã lưu") }
+        buttons("250" to { hz(250) }, "500" to { hz(500) }, "1000" to { hz(1000) }, "TỐI ĐA" to { hz(0) })
+        title("BỘ LỌC KÉO TÂM")
+        slider("Làm mượt (%)", "smooth", 90, 0)
+        slider("Gia tốc (%)", "accel", 200, 0)
+        slider("Lọc rung nhỏ", "dead", 50, 0)
+        slider("Nắn đường thẳng (%)", "snap", 60, 0)
+    }
+
+    // ===== BUFF MÀN =====
+    private fun apply(cmd: String) = sh(cmd) {
+        val revert = Runnable { sh("wm size reset; wm density reset") {} }
+        main.postDelayed(revert, 10000)
+        val d = AlertDialog.Builder(this).setMessage("Giữ cấu hình này? Tự khôi phục sau 10 giây.")
+            .setPositiveButton("GIỮ") { _, _ -> main.removeCallbacks(revert) }
+            .setNegativeButton("TRẢ LẠI") { _, _ -> main.removeCallbacks(revert); revert.run() }
+            .setCancelable(false).show()
+        main.postDelayed({ if (!isDestroyed) d.dismiss() }, 10000)
+    }
+    private fun scale(pc: Int) = sh("wm size; wm density") { out ->
+        val s = Regex("Physical size: (\\d+)x(\\d+)").find(out)
+        val d = Regex("Physical density: (\\d+)").find(out)
+        if (s == null || d == null) toast("Không đọc được màn hình")
+        else apply("wm size ${s.groupValues[1].toInt() * pc / 100}x${s.groupValues[2].toInt() * pc / 100}; " +
+            "wm density ${d.groupValues[1].toInt() * pc / 100}")
+    }
+    private fun custom(w: Int, h: Int, d: Int) {
+        if (w in 480..4000 && h in 480..4000 && d in 160..640) apply("wm size ${w}x$h; wm density $d")
+        else toast("Rộng/cao 480–4000, DPI 160–640")
+    }
+    private fun rate(v: Int) = sh("settings put system peak_refresh_rate $v.0; " +
+        "settings put system min_refresh_rate $v.0")
+
+    private fun screenPage() {
+        title("ĐỘ PHÂN GIẢI + DPI")
+        val info = TextView(this).apply { setTextColor(Color.WHITE) }
+        page.addView(info)
+        sh("wm size; wm density") { info.text = it }
+        buttons("85%" to { scale(85) }, "75%" to { scale(75) }, "60%" to { scale(60) },
+            "GỐC" to { sh("wm size reset; wm density reset") })
+        val p = getSharedPreferences("screen", MODE_PRIVATE)
+        val f = listOf("Chiều rộng", "Chiều cao", "DPI").map { n ->
+            field(n).apply { inputType = 2; setText(p.getString(n, "")) }
+        }
+        fun num(i: Int) = f[i].text.toString().toIntOrNull() ?: 0
+        buttons("ÁP DỤNG" to { custom(num(0), num(1), num(2)) }, "LƯU CẤU HÌNH" to {
+            p.edit().putString("Chiều rộng", f[0].text.toString())
+                .putString("Chiều cao", f[1].text.toString()).putString("DPI", f[2].text.toString()).apply()
+            toast("Đã lưu")
+        })
+        title("TẦN SỐ QUÉT")
+        buttons("60" to { rate(60) }, "90" to { rate(90) }, "120" to { rate(120) },
+            "TỰ ĐỘNG" to { sh("settings delete system peak_refresh_rate; settings delete system min_refresh_rate") })
+        title("ĐỒ HỌA GAME (mở lại game để có tác dụng)")
+        buttons("RENDER 70%" to { games { "cmd game set --downscale 0.7 $it" } },
+            "RENDER 90%" to { games { "cmd game set --downscale 0.9 $it" } },
+            "MẶC ĐỊNH" to { games { "cmd game reset $it" } })
+        buttons("60 FPS" to { games { "cmd game set --fps 60 $it" } },
+            "120 FPS" to { games { "cmd game set --fps 120 $it" } })
+        buttons("BẬT ANGLE" to { sh("settings put global angle_gl_driver_all_angle 1") },
+            "TẮT ANGLE" to { sh("settings delete global angle_gl_driver_all_angle") })
+    }
+
+    // ===== MODULE: DÁN LỆNH (Shizuku / Brevent) =====
+    private fun modulePage() {
+        val p = getSharedPreferences("modules", MODE_PRIVATE)
+        title("THÊM MODULE")
+        val name = field("Tên module")
+        val code = field("Dán lệnh vào đây, mỗi dòng một lệnh", 4)
+        fun run(s: String) = sh(s.lines().joinToString("\n") { it.trim().removePrefix("adb shell ") }) { show(it) }
+        buttons("CHẠY THỬ" to { if (code.text.isNotBlank()) run(code.text.toString()) }, "LƯU" to {
+            val n = name.text.toString().trim()
+            if (n.isEmpty() || code.text.isBlank()) toast("Nhập tên và lệnh")
+            else { p.edit().putString(n, code.text.toString()).apply(); recreate() }
+        })
+        title("MODULE ĐÃ LƯU")
+        p.all.keys.sorted().forEach { n ->
+            val s = p.getString(n, "") ?: ""
+            buttons("▶ $n" to { run(s) }, "SỬA" to { name.setText(n); code.setText(s) },
+                "XÓA" to { p.edit().remove(n).apply(); recreate() })
+        }
+    }
+}
+EOF
+
+python3 - << 'EOF'
+import re, pathlib
+base = pathlib.Path("app/src/main")
+J = base / "java/com/toolmousepcm"
+
+def edit(path, old, new, regex=False):
+    s = path.read_text()
+    r = re.sub(old, lambda m: new, s, flags=re.S) if regex else s.replace(old, new)
+    if r == s: print("::warning::Không tìm thấy đoạn cần sửa trong", path.name)
+    path.write_text(r)
+
+main, mani = J / "MainActivity.kt", base / "AndroidManifest.xml"
+items = ["⚡ Optimizer", "🖱 Tool Chuột", "📱 Buff Màn", "🧩 Module"]
+tabs = "".join(
+    f'        menu.addView(label("{n}", 15f).apply {{ setPadding(dp(14), dp(10), dp(14), dp(10)); '
+    f'background = box(0x77000000); setOnClickListener {{ startActivity(Intent(this@MainActivity, '
+    f'ToolsActivity::class.java).putExtra("tab", {i})) }} }}, gap())\n' for i, n in enumerate(items))
+edit(main, "        show(0)\n", tabs + "        show(0)\n")
+edit(mani, "</application>", '<activity android:name=".ToolsActivity" android:exported="false" '
+     'android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density"/>\n    </application>')
+edit(mani, 'smallestScreenSize"\n', 'smallestScreenSize|density"\n')
+
+# Bộ lọc kéo tâm
+eng = J / "service/InputEngine.kt"
+edit(eng, "        var dx = e.x; var dy = e.y\n        for (i in 0 until e.historySize) { dx += e.getHistoricalX(i); dy += e.getHistoricalY(i) }\n        val s =",
+"""        var dx = e.x; var dy = e.y
+        for (i in 0 until e.historySize) { dx += e.getHistoricalX(i); dy += e.getHistoricalY(i) }
+        val len = hypot(dx, dy)
+        if (len < prefs.getInt("dead", 0) / 10f) return
+        val snap = prefs.getInt("snap", 0) / 100f
+        if (kotlin.math.abs(dy) < kotlin.math.abs(dx) * snap) dy = 0f
+        else if (kotlin.math.abs(dx) < kotlin.math.abs(dy) * snap) dx = 0f
+        val gain = 1f + prefs.getInt("accel", 0) / 100f * (len / 30f).coerceAtMost(1f)
+        val a = prefs.getInt("smooth", 0) / 100f
+        fx = fx * a + dx * gain * (1f - a); fy = fy * a + dy * gain * (1f - a)
+        dx = fx; dy = fy
+        val s =""")
+edit(eng, "    private var fast = false\n", "    private var fast = false\n    private var fx = 0f; private var fy = 0f\n")
+
+# Xóa phần và tên liên quan GG Mouse Pro
+edit(J / "service/FloatingService.kt",
+     r"\n        // ===== ANTI-BAN =====.*?\n    \}\n(?=\n    // =+ CÀI ĐẶT TỪNG NÚT)", "\n    }\n", True)
+edit(main, r'\\n\\n" \+\s*"🛡.*?người thật"', '"', True)
+for f in base.rglob("*"):
+    if f.suffix in (".kt", ".xml"):
+        s = f.read_text()
+        r = re.sub(r"[^\n]*GG Mouse[^\n]*\n", "", s)
+        r = r.replace("Tool Mouse Pro", "Hezfox PCM").replace("TOOL MOUSE PRO", "HEZFOX PCM")
+        if r != s: f.write_text(r)
+EOF
+echo "✅ Hezfox PCM đã sẵn sàng"
