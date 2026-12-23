@@ -2875,3 +2875,198 @@ for old, new in [
 f.write_text(s)
 EOF
 echo "✅ Giao diện gaming đã sẵn sàng"
+# ============ HEZFOX NÂNG CẤP: DÁN NỐI VÀO CUỐI FILE ============
+cat > app/src/main/java/com/toolmousepcm/Press.kt << 'EOF'
+package com.toolmousepcm
+
+import android.view.MotionEvent
+import android.view.View
+
+// Hiệu ứng nhấn lún
+fun View.press() = setOnTouchListener { v, e ->
+    val s = when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> 0.93f
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 1f
+        else -> null
+    }
+    if (s != null) v.animate().scaleX(s).scaleY(s).setDuration(90).start()
+    false
+}
+EOF
+
+python3 - << 'EOF'
+import pathlib, re, sys
+base = pathlib.Path("app/src/main")
+J = base / "java/com/toolmousepcm"
+
+def patch(path, pairs):
+    s = path.read_text()
+    for old, new in pairs:
+        if old not in s: sys.exit(f"::error::{path.name}: không tìm thấy {old}")
+        s = s.replace(old, new)
+    path.write_text(s)
+
+# Giao diện nhỏ gọn
+patch(J / "HezPages.kt", [
+    ("setPadding(dp(4), dp(12), dp(4), dp(12))", "setPadding(dp(3), dp(7), dp(3), dp(7))"),
+    ("text(n, 12f)", "text(n, 11f)"),
+    ("setPadding(dp(14), dp(12), dp(14), dp(8))", "setPadding(dp(10), dp(8), dp(10), dp(4))"),
+    ('text("▍ $title", 15f, cyan)', 'text("▍ $title", 13f, cyan)'),
+    ("bottomMargin = dp(8) })", "bottomMargin = dp(5) })"),
+    ("setOnClickListener { paint(i); onPick(i) }", "press(); setOnClickListener { paint(i); onPick(i) }"),
+])
+patch(J / "MainActivity.kt", [
+    ("setPadding(dp(14), dp(10), dp(14), dp(10))", "setPadding(dp(12), dp(7), dp(12), dp(7))"),
+    ("label(name, 15f)", "label(name, 13f)"),
+    ("LinearLayout.LayoutParams(dp(72), dp(72))", "LinearLayout.LayoutParams(dp(52), dp(52))"),
+    ("setPadding(dp(40), dp(16), dp(40), dp(16))", "setPadding(dp(24), dp(10), dp(24), dp(10))"),
+    ("LinearLayout.LayoutParams(dp(170), -1)", "LinearLayout.LayoutParams(dp(142), -1)"),
+    ("setPadding(dp(16), dp(14), dp(16), dp(14))", "setPadding(dp(14), dp(9), dp(14), dp(9))"),
+    ("text = t; textSize = 15f; setTextColor", "text = t; textSize = 13f; setTextColor"),
+    ("bottomMargin = dp(8) }", "bottomMargin = dp(5) }"),
+    ("setOnClickListener { show(n) }", "press(); setOnClickListener { show(n) }"),
+    ("p.visibility = if (n == index) View.VISIBLE else View.GONE }",
+     "p.visibility = if (n == index) View.VISIBLE else View.GONE }\n"
+     "            (content.parent as? ScrollView)?.scrollTo(0, 0)\n"
+     "            pages[index].apply { alpha = 0f; translationX = 40f\n"
+     "                animate().alpha(1f).translationX(0f).setDuration(180).start() }"),
+])
+
+# Cắm chuột/bàn phím, xoay máy không bị tải lại app
+patch(base / "AndroidManifest.xml", [
+    ('smallestScreenSize|density"', 'smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode"')])
+
+# Nút nổi mới: kéo mượt, hít cạnh, tự mờ, nhớ vị trí
+button = '''        val lp = params(-2, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        val pos = getSharedPreferences("float", MODE_PRIVATE)
+        lp.x = pos.getInt("x", 0); lp.y = pos.getInt("y", 120)
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var glide: android.animation.ValueAnimator? = null
+        val dim = Runnable { if (!expanded) fox.animate().alpha(0.45f).setDuration(400).start() }
+        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false
+        fun update() { if (bar.isAttachedToWindow) wm.updateViewLayout(bar, lp) }
+        fun inside() {
+            val (w, h) = screenSize()
+            lp.x = lp.x.coerceIn(0, maxOf(0, w - bar.width))
+            lp.y = lp.y.coerceIn(0, maxOf(0, h - bar.height))
+        }
+        fun save() { pos.edit().putInt("x", lp.x).putInt("y", lp.y).apply() }
+        fox.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    glide?.cancel(); main.removeCallbacks(dim)
+                    v.animate().alpha(1f).scaleX(0.86f).scaleY(0.86f).setDuration(90).start()
+                    sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - sx) > slop || abs(e.rawY - sy) > slop) moved = true
+                    if (moved) {
+                        lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt()
+                        inside(); update()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+                    if (!moved && e.actionMasked == MotionEvent.ACTION_UP) {
+                        expanded = !expanded
+                        menu.visibility = if (expanded) View.VISIBLE else View.GONE
+                        if (expanded) { menu.alpha = 0f; menu.animate().alpha(1f).setDuration(150).start() }
+                        else { closeConfig(); closeEditor() }
+                        bar.post { inside(); update() }
+                    } else if (moved && !expanded) {
+                        val w = screenSize().first
+                        val end = if (lp.x + bar.width / 2 < w / 2) 0 else w - bar.width
+                        glide = android.animation.ValueAnimator.ofInt(lp.x, end).apply {
+                            duration = 220
+                            interpolator = android.view.animation.DecelerateInterpolator()
+                            addUpdateListener { lp.x = it.animatedValue as Int; update(); save() }
+                            start()
+                        }
+                    }
+                    save(); main.postDelayed(dim, 3000)
+                }
+            }
+            true
+        }
+        wm.addView(bar, lp)
+        main.postDelayed(dim, 3000)
+        toolbar = bar
+'''
+rotate = '''    private fun screenSize(): Pair<Int, Int> {
+        val m = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
+        return m.widthPixels to m.heightPixels
+    }
+
+    private var lastSize = 0 to 0
+
+    // Xoay / gập máy: khởi động lại bộ chạm theo kích thước mới
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        val size = screenSize()
+        if (size == lastSize) return
+        lastSize = size
+        stopEngine(); removeView(picker); picker = null; closeConfig(); closeEditor()
+        toolbar?.let { bar ->
+            val lp = bar.layoutParams as WindowManager.LayoutParams
+            lp.x = lp.x.coerceIn(0, maxOf(0, size.first - bar.width))
+            lp.y = lp.y.coerceIn(0, maxOf(0, size.second - bar.height))
+            wm.updateViewLayout(bar, lp)
+        }
+        main.postDelayed({ sync() }, 400)
+    }
+
+'''
+f = J / "service/FloatingService.kt"
+s = f.read_text()
+s, n = re.subn(r"        val lp = params\(-2, -2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE\)\n.*?        toolbar = bar\n",
+               lambda m: button, s, flags=re.S)
+if n != 1: sys.exit("::error::Không tìm thấy đoạn nút nổi")
+f.write_text(s)
+patch(f, [("    override fun onDestroy() {", rotate + "    override fun onDestroy() {")])
+EOF
+echo "✅ Nâng cấp xong"
+
+# ============ HEZFOX CẢM ỨNG: DÁN NỐI VÀO CUỐI FILE ============
+python3 - << 'EOF'
+import pathlib, sys
+J = pathlib.Path("app/src/main/java/com/toolmousepcm/service")
+
+def patch(name, pairs):
+    f = J / name
+    s = f.read_text()
+    for old, new in pairs:
+        if old not in s: sys.exit(f"::error::{name}: không tìm thấy {old}")
+        s = s.replace(old, new)
+    f.write_text(s)
+
+# Bỏ Tạm dừng/Bật, thu nhỏ nút cáo. Game chạy ngay, phím Y đổi chuột ẩn/hiện
+patch("FloatingService.kt", [
+    ('val pause = button("⏸ TẠM DỪNG") { setPaused(!paused) }\n        pauseButton = pause\n', ''),
+    ('            pause,\n', ''),
+    ('{ setPaused(true) }', '{ }'),
+    ('LinearLayout.LayoutParams(dp(46), dp(46))', 'LinearLayout.LayoutParams(dp(32), dp(32))'),
+    ('fox.setPadding(dp(4), dp(4), dp(4), dp(4))', 'fox.setPadding(dp(2), dp(2), dp(2), dp(2))'),
+])
+
+patch("InputEngine.kt", [
+    # Nhận chuột ngay, không đợi gom theo khung hình
+    ('if (focus) { hideBars(this); requestPointerCapture() } else reset()',
+     'if (focus) {\n                    hideBars(this); requestPointerCapture()\n'
+     '                    if (Build.VERSION.SDK_INT >= 31) requestUnbufferedDispatch(\n'
+     '                        InputDevice.SOURCE_CLASS_TRACKBALL or InputDevice.SOURCE_CLASS_POINTER)\n'
+     '                } else reset()'),
+    ('h.postDelayed(flushTask, gap) }', 'h.postDelayed(flushTask, gap - (SystemClock.uptimeMillis() - lastFlush)) }'),
+    ('prefs.getInt("hz", 500)', 'prefs.getInt("hz", 0)'),
+    ('prefs.getInt("pressDelay", 15) + Random.nextLong(0, 10)', 'prefs.getInt("pressDelay", 8)'),
+    # Chỉ làm mượt khi nhích nhỏ (đỡ rung), vẩy nhanh giữ nguyên
+    ('val a = prefs.getInt("smooth", 0) / 100f', 'val a = if (len < 6f) 0.35f else 0f'),
+])
+
+# Bỏ rung tọa độ ngẫu nhiên làm tâm không đứng yên
+patch("TouchInjector.kt", [
+    ('private fun jitter(v: Float) = v + Random.nextInt(-1, 2).toFloat()',
+     'private fun jitter(v: Float) = v'),
+])
+EOF
+echo "✅ Cảm ứng đã tối ưu"
