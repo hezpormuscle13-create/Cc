@@ -2566,3 +2566,312 @@ for f in base.rglob("*"):
         if r != s: f.write_text(r)
 EOF
 echo "✅ Hezfox PCM đã sẵn sàng"
+# ============ HEZFOX GIAO DIỆN GAMING: DÁN NỐI VÀO CUỐI FILE ============
+cat > app/src/main/java/com/toolmousepcm/HezPages.kt << 'EOF'
+package com.toolmousepcm
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.*
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import com.toolmousepcm.data.GameStore
+import com.toolmousepcm.permission.ShizukuHelper
+import com.toolmousepcm.service.InputHelper
+import kotlin.concurrent.thread
+
+class HezPages(private val a: AppCompatActivity) {
+    private val cyan = 0xFF00C8FF.toInt()
+    private val main = Handler(Looper.getMainLooper())
+    private val p = a.getSharedPreferences("hez", 0)
+
+    init {
+        a.getSharedPreferences("mouse", 0).edit()
+            .remove("smooth").remove("accel").remove("dead").remove("snap").apply()
+    }
+
+    private fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
+    private fun toast(s: String) = Toast.makeText(a, s, Toast.LENGTH_SHORT).show()
+    private fun sh(cmd: String, done: (String) -> Unit = { toast(it.ifBlank { "Đã áp dụng ⚡" }.take(200)) }): Boolean {
+        if (!ShizukuHelper.hasPermission()) { toast("Cần cấp quyền Shizuku"); return false }
+        thread {
+            val out = InputHelper.output("{ $cmd\n} 2>&1")
+            main.post { done(out?.trim() ?: "Lỗi khi chạy lệnh") }
+        }
+        return true
+    }
+
+    private fun bg(c1: Int, c2: Int, r: Int = 14) = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c1, c2)).apply {
+        cornerRadius = dp(r).toFloat(); setStroke(dp(1), 0x9900C8FF.toInt())
+    }
+    private fun text(t: String, size: Float = 13f, color: Int = Color.WHITE) = TextView(a).apply {
+        text = t; textSize = size; setTextColor(color)
+    }
+    private fun column() = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+    private fun LinearLayout.put(v: View) =
+        addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+    private fun card(page: LinearLayout, title: String) = column().apply {
+        background = bg(0xCC071226.toInt(), 0x990A2A55.toInt(), 18)
+        setPadding(dp(14), dp(12), dp(14), dp(8))
+        put(text("▍ $title", 15f, cyan).apply {
+            typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.08f
+            setShadowLayer(14f, 0f, 0f, cyan)
+        })
+        page.put(this)
+    }
+
+    private fun chips(box: LinearLayout, names: List<String>, sel: Int = -1, onPick: (Int) -> Unit) {
+        val row = LinearLayout(a)
+        val views = mutableListOf<TextView>()
+        fun paint(s: Int) = views.forEachIndexed { i, v ->
+            v.background = if (i == s) bg(0xFF00C8FF.toInt(), 0xFF0066FF.toInt())
+                else bg(0xCC0D1B36.toInt(), 0xCC102A50.toInt())
+        }
+        names.forEachIndexed { i, n ->
+            val v = text(n, 12f).apply {
+                gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                setOnClickListener { paint(i); onPick(i) }
+            }
+            views.add(v)
+            row.addView(v, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(6) })
+        }
+        paint(sel); box.put(row)
+    }
+
+    private fun toggle(box: LinearLayout, title: String, desc: String, key: String, on: String, off: String) {
+        val s = SwitchCompat(a).apply {
+            text = "$title\n$desc"; textSize = 13f; setTextColor(Color.WHITE)
+            isChecked = p.getBoolean(key, false)
+            background = bg(0x99000000.toInt(), 0x440A5FD1)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        s.setOnClickListener {
+            if (sh(if (s.isChecked) on else off)) p.edit().putBoolean(key, s.isChecked).apply()
+            else s.isChecked = !s.isChecked
+        }
+        box.put(s)
+    }
+
+    private fun field(box: LinearLayout, h: String, lines: Int = 1) = EditText(a).apply {
+        hint = h; textSize = 14f; setTextColor(Color.WHITE); setHintTextColor(0x88FFFFFF.toInt())
+        minLines = lines; background = bg(0xCC000000.toInt(), 0x88001833.toInt(), 10)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        box.put(this)
+    }
+
+    private fun anim(v: String) = listOf("window_animation_scale", "transition_animation_scale",
+        "animator_duration_scale").joinToString("; ") { "settings put global $it $v" }
+    private val perfOn = "cmd power set-fixed-performance-mode-enabled true"
+    private val perfOff = "cmd power set-fixed-performance-mode-enabled false"
+    private val hzAuto = "settings delete system peak_refresh_rate; settings delete system min_refresh_rate"
+
+    // ================= OPTIMIZER =================
+    fun optimizer(): LinearLayout {
+        val page = column()
+        card(page, "THIẾT BỊ").let { c ->
+            val info = text("Bấm LÀM MỚI để xem thông tin máy")
+            c.put(info)
+            chips(c, listOf("⟳ LÀM MỚI")) {
+                sh("getprop ro.product.model; getprop ro.soc.model; dumpsys battery | grep temperature") {
+                    info.text = "📱 ${Build.MODEL} • Android ${Build.VERSION.RELEASE}\n$it (chia 10 = °C)"
+                }
+            }
+        }
+        card(page, "HỒ SƠ CÓ SẴN").let { c ->
+            chips(c, listOf("🔋 TIẾT KIỆM\nMát hơn", "⚖ CÂN BẰNG\nVừa phải", "🚀 TỐI ĐA\nNóng hơn"),
+                p.getInt("profile", -1)) { i ->
+                val cmd = when (i) {
+                    0 -> "$perfOff; settings put global low_power 1; ${anim("1.0")}"
+                    1 -> "$perfOff; settings put global low_power 0; ${anim("0.5")}"
+                    else -> "$perfOn; settings put global low_power 0; ${anim("0.5")}; am kill-all"
+                }
+                if (sh(cmd)) p.edit().putInt("profile", i).apply()
+            }
+        }
+        card(page, "TỐI ƯU HIỆU NĂNG").let { c ->
+            toggle(c, "⚡ High Performance", "Giữ xung ổn định, máy nóng hơn", "perf", perfOn, perfOff)
+            toggle(c, "🎮 Ép GPU render", "Tắt HW Overlays, tốn pin hơn", "gpu",
+                "service call SurfaceFlinger 1008 i32 1", "service call SurfaceFlinger 1008 i32 0")
+            toggle(c, "✨ Giảm hoạt ảnh 0.5x", "Chuyển cảnh nhanh hơn", "anim", anim("0.5"), anim("1.0"))
+            toggle(c, "🔥 Bỏ bóp xung nhiệt", "Cẩn thận: nguy cơ quá nhiệt", "thermal",
+                "cmd thermalservice override-status 0", "cmd thermalservice reset")
+        }
+        card(page, "DỌN DẸP & MẠNG").let { c ->
+            chips(c, listOf("🧹 DỌN RAM", "🗑 DỌN CACHE")) {
+                sh(if (it == 0) "am kill-all" else "pm trim-caches 999G")
+            }
+            chips(c, listOf("DNS TỰ ĐỘNG", "CLOUDFLARE", "GOOGLE")) {
+                sh(if (it == 0) "settings put global private_dns_mode opportunistic" else
+                    "settings put global private_dns_specifier ${if (it == 1) "one.one.one.one" else "dns.google"}; " +
+                    "settings put global private_dns_mode hostname")
+            }
+        }
+        return page
+    }
+
+    // ================= BUFF MÀN =================
+    private fun games(f: (String) -> String) {
+        val sel = p.getString("game", "") ?: ""
+        val list = GameStore.list(a).filter { sel.isEmpty() || it.packageName == sel }
+        if (list.isEmpty()) toast("Hãy thêm game ở mục Game trước")
+        else sh(list.joinToString("; ") { f(it.packageName) })
+    }
+    private fun keep(cmd: String) = sh(cmd) {
+        val revert = Runnable { sh("wm size reset; wm density reset") {} }
+        main.postDelayed(revert, 10000)
+        val d = AlertDialog.Builder(a).setMessage("Giữ cấu hình này? Tự khôi phục sau 10 giây.")
+            .setPositiveButton("GIỮ") { _, _ -> main.removeCallbacks(revert) }
+            .setNegativeButton("TRẢ LẠI") { _, _ -> main.removeCallbacks(revert); revert.run() }
+            .setCancelable(false).show()
+        main.postDelayed({ if (!a.isDestroyed) d.dismiss() }, 10000)
+    }
+    private fun custom(w: Int, h: Int, d: Int) {
+        if (w in 480..4000 && h in 480..4000 && d in 160..640) keep("wm size ${w}x$h; wm density $d")
+        else toast("Rộng/cao 480–4000, DPI 160–640")
+    }
+    private fun scale(pc: Int) = sh("wm size; wm density") { out ->
+        val s = Regex("Physical size: (\\d+)x(\\d+)").find(out)
+        val d = Regex("Physical density: (\\d+)").find(out)
+        if (s == null || d == null) toast("Không đọc được màn hình")
+        else custom(s.groupValues[1].toInt() * pc / 100, s.groupValues[2].toInt() * pc / 100,
+            d.groupValues[1].toInt() * pc / 100)
+    }
+
+    fun screen(): LinearLayout {
+        val page = column()
+        card(page, "ĐỒ HỌA RENDER").let { c ->
+            val target = text("Game áp dụng: tất cả game đã thêm", 13f, cyan)
+            p.edit().remove("game").apply()
+            c.put(target)
+            chips(c, listOf("🎮 CHỌN GAME")) {
+                val list = GameStore.list(a)
+                AlertDialog.Builder(a).setItems((listOf("Tất cả") + list.map { it.name }).toTypedArray()) { _, i ->
+                    p.edit().putString("game", if (i == 0) "" else list[i - 1].packageName).apply()
+                    target.text = "Game áp dụng: " + if (i == 0) "tất cả game đã thêm" else list[i - 1].name
+                }.show()
+            }
+            c.put(text("Độ phân giải render"))
+            val rates = listOf("0.8", "0.7", "0.6", "0.5")
+            chips(c, listOf("GỐC", "80%", "70%", "60%", "50%")) { i ->
+                games { if (i == 0) "cmd game reset $it" else "cmd game set --downscale ${rates[i - 1]} $it" }
+            }
+            c.put(text("Giới hạn FPS của game"))
+            val fps = listOf(30, 45, 60, 90, 120)
+            chips(c, fps.map { "$it" }) { i -> games { "cmd game set --fps ${fps[i]} $it" } }
+            c.put(text("Chế độ game"))
+            val modes = listOf("standard", "performance", "battery")
+            chips(c, listOf("CHUẨN", "HIỆU NĂNG", "PIN")) { i -> games { "cmd game mode ${modes[i]} $it" } }
+            toggle(c, "Render bằng ANGLE", "Một số app có thể lỗi", "angle",
+                "settings put global angle_gl_driver_all_angle 1", "settings delete global angle_gl_driver_all_angle")
+        }
+        card(page, "TẦN SỐ QUÉT").let { c ->
+            val hz = listOf(60, 90, 120, 144)
+            chips(c, hz.map { "$it Hz" } + "AUTO") { i ->
+                sh(if (i == 4) hzAuto else "settings put system peak_refresh_rate ${hz[i]}.0; " +
+                    "settings put system min_refresh_rate ${hz[i]}.0")
+            }
+        }
+        card(page, "PHÂN GIẢI & DPI").let { c ->
+            val now = text("Bấm XEM HIỆN TẠI")
+            c.put(now)
+            chips(c, listOf("XEM HIỆN TẠI")) { sh("wm size; wm density") { now.text = it } }
+            val f = listOf("Chiều rộng (px)", "Chiều cao (px)", "DPI (mật độ)").map {
+                field(c, it).apply { inputType = 2 }
+            }
+            fun num(i: Int) = f[i].text.toString().toIntOrNull() ?: 0
+            val pcs = listOf(100, 85, 75, 60)
+            chips(c, pcs.map { "$it%" }) { scale(pcs[it]) }
+            val saved = column()
+            fun refresh() {
+                saved.removeAllViews()
+                val s = p.getStringSet("res", emptySet()) ?: emptySet()
+                s.sorted().forEach { item ->
+                    val v = item.split("x").mapNotNull { it.toIntOrNull() }
+                    if (v.size == 3) chips(saved, listOf("▶ ${v[0]}×${v[1]} • ${v[2]} dpi", "SỬA", "XÓA")) { i ->
+                        when (i) {
+                            0 -> custom(v[0], v[1], v[2])
+                            1 -> f.forEachIndexed { n, e -> e.setText("${v[n]}") }
+                            else -> { p.edit().putStringSet("res", s - item).apply(); saved.post { refresh() } }
+                        }
+                    }
+                }
+            }
+            chips(c, listOf("⚡ ÁP DỤNG", "💾 LƯU", "↩ GỐC")) { i ->
+                when (i) {
+                    0 -> custom(num(0), num(1), num(2))
+                    1 -> if (num(0) > 0 && num(1) > 0 && num(2) > 0) {
+                        val s = p.getStringSet("res", emptySet()) ?: emptySet()
+                        p.edit().putStringSet("res", s + "${num(0)}x${num(1)}x${num(2)}").apply()
+                        refresh()
+                    } else toast("Nhập đủ 3 số")
+                    else -> sh("wm size reset; wm density reset")
+                }
+            }
+            c.put(saved); refresh()
+        }
+        return page
+    }
+
+    // ================= MODULE =================
+    fun module(): LinearLayout {
+        val page = column()
+        val m = a.getSharedPreferences("modules", 0)
+        fun run(s: String) {
+            sh(s.lines().joinToString("\n") { it.trim().removePrefix("adb shell ") }) {
+                AlertDialog.Builder(a).setMessage(it.ifBlank { "Đã chạy" }).setPositiveButton("OK", null).show()
+            }
+        }
+        val c = card(page, "THÊM MODULE")
+        val name = field(c, "Tên module")
+        val code = field(c, "Dán lệnh shell / Brevent, mỗi dòng một lệnh", 3)
+        val list = card(page, "MODULE ĐÃ LƯU")
+        val items = column()
+        fun refresh() {
+            items.removeAllViews()
+            m.all.keys.sorted().forEach { n ->
+                val s = m.getString(n, "") ?: ""
+                chips(items, listOf("▶ $n", "SỬA", "XÓA")) { i ->
+                    when (i) {
+                        0 -> run(s)
+                        1 -> { name.setText(n); code.setText(s) }
+                        else -> { m.edit().remove(n).apply(); items.post { refresh() } }
+                    }
+                }
+            }
+        }
+        chips(c, listOf("▶ CHẠY THỬ", "💾 LƯU")) { i ->
+            val n = name.text.toString().trim()
+            val s = code.text.toString()
+            if (s.isBlank()) toast("Chưa có lệnh")
+            else if (i == 0) run(s)
+            else if (n.isEmpty()) toast("Nhập tên module")
+            else { m.edit().putString(n, s).apply(); refresh() }
+        }
+        list.put(items); refresh()
+        return page
+    }
+}
+EOF
+
+python3 - << 'EOF'
+import pathlib, sys
+f = pathlib.Path("app/src/main/java/com/toolmousepcm/MainActivity.kt")
+s = "".join(l for l in f.read_text().splitlines(True) if "ToolsActivity::class.java" not in l)
+for old, new in [
+    ("val pages = listOf(permPage, gamePage, infoPage)",
+     "val hez = HezPages(this)\n        val pages = listOf(permPage, gamePage, infoPage, hez.optimizer(), hez.screen(), hez.module())"),
+    ('"ℹ Thông tin")', '"ℹ Thông tin", "⚡ Optimizer", "📱 Buff Màn", "🧩 Module")')]:
+    if old not in s: sys.exit("::error::Không tìm thấy: " + old)
+    s = s.replace(old, new)
+f.write_text(s)
+EOF
+echo "✅ Giao diện gaming đã sẵn sàng"
