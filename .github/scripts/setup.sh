@@ -3070,3 +3070,124 @@ patch("TouchInjector.kt", [
 ])
 EOF
 echo "✅ Cảm ứng đã tối ưu"
+# ============ HEZFOX SỬA NÚT BẤM: DÁN NỐI VÀO CUỐI FILE ============
+# Nút tròn, trong suốt hơn
+oval() {
+cat > app/src/main/res/drawable/$1.xml << XML
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="$2"/>
+    <stroke android:width="1dp" android:color="$3"/>
+</shape>
+XML
+}
+oval chip_bg "#44000A20" "#881EA7FF"
+oval chip_selected "#881E6BFF" "#FF1EA7FF"
+oval joy_bg "#22000A20" "#661EA7FF"
+oval joy_selected "#441E6BFF" "#CC1EA7FF"
+
+python3 - << 'EOF'
+import pathlib, sys
+J = pathlib.Path("app/src/main/java/com/toolmousepcm/service")
+
+def patch(name, pairs):
+    f = J / name
+    s = f.read_text()
+    for old, new in pairs:
+        if old not in s: sys.exit(f"::error::{name}: không tìm thấy {old}")
+        s = s.replace(old, new)
+    f.write_text(s)
+
+patch("InputEngine.kt", [
+    # Chuột trái/phải luôn là GIỮ: đè thì đè, thả thì thả
+    ('k.opt.optInt("mode", 0)', 'mode(k)'),
+    ('    private var lookDown = false\n',
+     '    private var lookDown = false\n'
+     '    private var fireX = 0f; private var fireY = 0f\n'
+     '    private fun mode(k: KeyConfig) =\n'
+     '        if (k.keyCode == -101 || k.keyCode == -102) 0 else k.opt.optInt("mode", 0)\n'),
+    ('0 -> TouchInjector.down(id, cx(k), cy(k))',
+     '0 -> {\n                if (k.keyCode == -101) { fireX = cx(k); fireY = cy(k) }\n'
+     '                TouchInjector.down(id, cx(k), cy(k))\n            }'),
+    # Đang đè chuột trái: di chuột kéo luôn ngón bắn để kéo tâm; chạm mép thì dùng ngón xoay
+    ('        pendingX += dx * prefs.getInt("sx$s", def) / 100f\n        pendingY += dy * prefs.getInt("sy$s", def) / 100f\n',
+     '        val moveX = dx * prefs.getInt("sx$s", def) / 100f\n'
+     '        val moveY = dy * prefs.getInt("sy$s", def) / 100f\n'
+     '        val fire = if (-101 in held) keys.indexOfFirst { it.keyCode == -101 && isButton(it) } else -1\n'
+     '        if (fire >= 0) {\n'
+     '            val nx = fireX + moveX; val ny = fireY + moveY\n'
+     '            if (nx > screen.widthPixels * 0.04f && nx < screen.widthPixels * 0.96f &&\n'
+     '                ny > screen.heightPixels * 0.04f && ny < screen.heightPixels * 0.96f) {\n'
+     '                fireX = nx; fireY = ny\n'
+     '                TouchInjector.move(pointer(fire), nx, ny)\n'
+     '                return\n'
+     '            }\n'
+     '        }\n'
+     '        pendingX += moveX\n        pendingY += moveY\n'),
+    # Nút di chuyển không còn bị dính
+    ('if (joyDown) { TouchInjector.up(0); joyDown = false }', 'TouchInjector.up(0); joyDown = false'),
+])
+
+patch("FloatingService.kt", [
+    # Chỉnh kích thước nút di chuyển và nút bấm
+    ('add(slider("Bán kính", 50, 400,',
+     'add(slider("Kích thước nút", 100, 500, k.size) {\n'
+     '                    resizeChip(chip, k, it); k.opt.put("radius", it * 3 / 4)\n'
+     '                }.first)\n'
+     '                add(slider("Bán kính", 50, 400,'),
+    ('add(hotkeyRow("Phím / chuột", k.keyCode) { assign(chip, k, it) })',
+     'add(hotkeyRow("Phím / chuột", k.keyCode) { assign(chip, k, it) })\n'
+     '                add(slider("Kích thước nút", 50, 200, k.size) { resizeChip(chip, k, it) }.first)'),
+    ('size: Int = 120) {', 'size: Int = 84) {'),
+    ('KeyConfig("key", "?", e.x - 60, e.y - 60, 120)', 'KeyConfig("key", "?", e.x - 42, e.y - 42, 84)'),
+    ('if (k.type == "free") k.name = "MOUSE"\n',
+     'if (k.type == "free") k.name = "MOUSE"\n'
+     '        if (k.type != "joy" && k.size == 120) { k.x += 18; k.y += 18; k.size = 84 }\n'),
+    ('    private fun addKey(',
+     '    private fun resizeChip(v: TextView, k: KeyConfig, s: Int) {\n'
+     '        val d = (k.size - s) / 2f\n'
+     '        k.x += d; k.y += d; k.size = s; v.x = k.x; v.y = k.y\n'
+     '        v.layoutParams = v.layoutParams.apply { width = s; height = s }\n'
+     '        if (selected === v) placeTools(v)\n'
+     '    }\n\n'
+     '    private fun addKey('),
+])
+EOF
+echo "✅ Đã sửa nút bấm"
+
+# ============ HEZFOX BỎ PHÍM Y: DÁN NỐI VÀO CUỐI FILE ============
+python3 - << 'EOF'
+import pathlib, sys
+J = pathlib.Path("app/src/main/java/com/toolmousepcm/service")
+
+def patch(name, pairs):
+    f = J / name
+    s = f.read_text()
+    for old, new in pairs:
+        if old not in s: sys.exit(f"::error::{name}: không tìm thấy {old}")
+        s = s.replace(old, new)
+    f.write_text(s)
+
+patch("FloatingService.kt", [
+    ('"toggleKey", KeyEvent.KEYCODE_Y)', '"toggleKey")'),
+])
+
+patch("InputEngine.kt", [
+    ('prefs.getInt("toggleKey", KeyEvent.KEYCODE_Y)', 'prefs.getInt("toggleKey", -1)'),
+    # Cho phép gán cả nút chuột làm phím ẩn/hiện
+    ('if (!looking) { onPointer(e); return }',
+     'if (!looking) {\n'
+     '            val bit = when (prefs.getInt("toggleKey", -1)) {\n'
+     '                -101 -> MotionEvent.BUTTON_PRIMARY\n'
+     '                -102 -> MotionEvent.BUTTON_SECONDARY\n'
+     '                -103 -> MotionEvent.BUTTON_TERTIARY\n'
+     '                else -> 0\n'
+     '            }\n'
+     '            if (e.buttonState and bit != 0 && buttons and bit == 0) {\n'
+     '                toggleLook(); buttons = e.buttonState; return\n'
+     '            }\n'
+     '            buttons = e.buttonState\n'
+     '            onPointer(e); return\n'
+     '        }'),
+])
+EOF
+echo "✅ Đã bỏ phím Y mặc định"
