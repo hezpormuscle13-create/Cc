@@ -3191,6 +3191,7 @@ patch("InputEngine.kt", [
 ])
 EOF
 echo "✅ Đã bỏ phím Y mặc định"
+exit 0
 # ============================================================
 # HEZFOX MEGA PATCH (ALL-IN-ONE)
 #  1) Nút bấm tròn trong suốt + resize được
