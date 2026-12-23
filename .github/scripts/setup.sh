@@ -3191,3 +3191,211 @@ patch("InputEngine.kt", [
 ])
 EOF
 echo "✅ Đã bỏ phím Y mặc định"
+# ============================================================
+# HEZFOX MEGA PATCH (ALL-IN-ONE)
+#  1) Nút bấm tròn trong suốt + resize được
+#  2) Bỏ phím Y mặc định cho toggle ẩn/hiện
+#  3) Nút chuột trái/phải LUÔN là HOLD (không toggle)
+#  4) Kéo tâm Free Fire bám con trỏ (GG Mouse Pro style)
+#  5) Lọc mượt EMA + dead-zone + gom event (chống rung/giật)
+#  6) Reset sạch khi nhả chuột (không kẹt)
+# ============================================================
+
+# ---------- 0. Drawable shape (nút tròn trong suốt) ----------
+oval() {
+cat > app/src/main/res/drawable/$1.xml << XML
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="$2"/>
+    <stroke android:width="1dp" android:color="$3"/>
+</shape>
+XML
+}
+oval chip_bg       "#44000A20" "#881EA7FF"
+oval chip_selected "#881E6BFF" "#FF1EA7FF"
+oval joy_bg        "#22000A20" "#661EA7FF"
+oval joy_selected  "#441E6BFF" "#CC1EA7FF"
+
+# ---------- 1. Patch Kotlin ----------
+python3 - << 'EOF'
+import pathlib, sys
+J = pathlib.Path("app/src/main/java/com/toolmousepcm/service")
+
+def patch(name, pairs):
+    f = J / name
+    s = f.read_text()
+    for old, new in pairs:
+        if old not in s:
+            sys.exit(f"::error::{name}: không tìm thấy: {old[:80]!r}")
+        s = s.replace(old, new, 1)
+    f.write_text(s)
+
+# ============================================================
+# A. InputEngine.kt
+# ============================================================
+patch("InputEngine.kt", [
+
+    # ---------- A1. Bỏ phím Y mặc định ----------
+    ('prefs.getInt("toggleKey", KeyEvent.KEYCODE_Y)',
+     'prefs.getInt("toggleKey", -1)'),
+
+    # ---------- A2. Thêm state cho nút bắn + bộ lọc mượt ----------
+    ('    private var lookDown = false\n',
+     '    private var lookDown = false\n'
+     '\n'
+     '    // ----- Ngón bắn (chuột trái/phải) -----\n'
+     '    private var fireId = -1\n'
+     '    private var fireX = 0f; private var fireY = 0f\n'
+     '\n'
+     '    // ----- Bộ lọc làm mượt kéo tâm -----\n'
+     '    private var smoothX = 0f; private var smoothY = 0f\n'
+     '    private var lastMoveT = 0L\n'
+     '    private val SMOOTH   = 0.55f  // 0=cứng, 1=mượt tối đa (khuyến nghị 0.5-0.7)\n'
+     '    private val MIN_STEP = 0.35f  // dead-zone pixel (bỏ jitter < 0.35px)\n'
+     '    private val MAX_DT   = 40L    // ms, gom event trong 1 khung hình\n'
+     '    private var lastPointerCount = 0\n'
+     '\n'
+     '    // Nút chuột (-101/-102/-103) LUÔN là mode HOLD (0), không toggle\n'
+     '    private fun mode(k: KeyConfig) =\n'
+     '        if (k.keyCode == -101 || k.keyCode == -102 || k.keyCode == -103) 0\n'
+     '        else k.opt.optInt("mode", 0)\n'),
+
+    # ---------- A3. Dùng mode(k) thay vì optInt ----------
+    ('k.opt.optInt("mode", 0)',
+     'mode(k)'),
+
+    # ---------- A4. Khi DOWN: lưu toạ độ gốc cho ngón bắn ----------
+    ('0 -> TouchInjector.down(id, cx(k), cy(k))',
+     '0 -> {\n'
+     '                if (k.keyCode == -101 || k.keyCode == -102) {\n'
+     '                    fireId = pointer(k)\n'
+     '                    fireX = cx(k); fireY = cy(k)\n'
+     '                    smoothX = fireX; smoothY = fireY\n'
+     '                    lastMoveT = System.currentTimeMillis()\n'
+     '                }\n'
+     '                TouchInjector.down(id, cx(k), cy(k))\n'
+     '            }'),
+
+    # ---------- A5. Kéo tâm: bám con trỏ + EMA + dead-zone + gom event ----------
+    ('        pendingX += dx * prefs.getInt("sx$s", def) / 100f\n'
+     '        pendingY += dy * prefs.getInt("sy$s", def) / 100f\n',
+     '        val mx = dx * prefs.getInt("sx$s", def) / 100f\n'
+     '        val my = dy * prefs.getInt("sy$s", def) / 100f\n'
+     '        val firing = (-101 in held || -102 in held) && fireId >= 0\n'
+     '        if (firing) {\n'
+     '            val w = screen.widthPixels.toFloat()\n'
+     '            val h = screen.heightPixels.toFloat()\n'
+     '            // 1) Cộng dồn vào vị trí ĐÍCH rồi kẹp trong vùng an toàn\n'
+     '            val tx = (fireX + mx).coerceIn(w * 0.04f, w * 0.96f)\n'
+     '            val ty = (fireY + my).coerceIn(h * 0.04f, h * 0.96f)\n'
+     '            // 2) Lọc EMA làm mượt\n'
+     '            val kf = 1f - SMOOTH\n'
+     '            smoothX += (tx - smoothX) * kf\n'
+     '            smoothY += (ty - smoothY) * kf\n'
+     '            // 3) Dead-zone: bỏ jitter\n'
+     '            val ddx = smoothX - fireX\n'
+     '            val ddy = smoothY - fireY\n'
+     '            if (ddx * ddx + ddy * ddy >= MIN_STEP * MIN_STEP) {\n'
+     '                // 4) Gom event: chỉ bơm move mỗi MAX_DT ms\n'
+     '                val now = System.currentTimeMillis()\n'
+     '                if (now - lastMoveT >= MAX_DT) {\n'
+     '                    fireX = smoothX; fireY = smoothY\n'
+     '                    TouchInjector.move(fireId, fireX, fireY)\n'
+     '                    lastMoveT = now\n'
+     '                }\n'
+     '            }\n'
+     '            return\n'
+     '        }\n'
+     '        pendingX += mx\n'
+     '        pendingY += my\n'),
+
+    # ---------- A6. Nhả chuột: reset fireId + bộ lọc ----------
+    ('TouchInjector.up(id)',
+     'if ((k.keyCode == -101 || k.keyCode == -102) && pointer(k) == fireId) {\n'
+     '                fireId = -1; smoothX = 0f; smoothY = 0f; lastMoveT = 0L\n'
+     '            }\n'
+     '            TouchInjector.up(id)'),
+
+    # ---------- A7. Toggle ẩn/hiện bằng nút chuột (nếu được gán) ----------
+    ('if (!looking) { onPointer(e); return }',
+     'if (!looking) {\n'
+     '            val bit = when (prefs.getInt("toggleKey", -1)) {\n'
+     '                -101 -> MotionEvent.BUTTON_PRIMARY\n'
+     '                -102 -> MotionEvent.BUTTON_SECONDARY\n'
+     '                -103 -> MotionEvent.BUTTON_TERTIARY\n'
+     '                else -> 0\n'
+     '            }\n'
+     '            if (bit != 0 && (e.buttonState and bit) != 0 && (buttons and bit) == 0) {\n'
+     '                toggleLook(); buttons = e.buttonState; return\n'
+     '            }\n'
+     '            buttons = e.buttonState\n'
+     '            onPointer(e); return\n'
+     '        }'),
+
+    # ---------- A8. Giải phóng khẩn cấp khi nhấc tay cuối ----------
+    ('override fun onTouchEvent(e: MotionEvent): Boolean {',
+     'override fun onTouchEvent(e: MotionEvent): Boolean {\n'
+     '        if (e.actionMasked == MotionEvent.ACTION_UP && fireId >= 0) {\n'
+     '            TouchInjector.up(fireId)\n'
+     '            fireId = -1; smoothX = 0f; smoothY = 0f; lastMoveT = 0L\n'
+     '        }\n'
+     '        lastPointerCount = e.pointerCount'),
+
+    # ---------- A9. Joy không dính ----------
+    ('if (joyDown) { TouchInjector.up(0); joyDown = false }',
+     'TouchInjector.up(0); joyDown = false'),
+
+    # ---------- A10. Nhắc đúng biến prefs nếu chưa có ----------
+    # (nếu file đã có `prefs` thì bỏ qua; đây chỉ là guard nhẹ — không cần thêm gì)
+])
+
+# ============================================================
+# B. FloatingService.kt
+# ============================================================
+patch("FloatingService.kt", [
+
+    # ---------- B1. Bỏ phím Y mặc định ----------
+    ('"toggleKey", KeyEvent.KEYCODE_Y)',
+     '"toggleKey")'),
+
+    # ---------- B2. Thêm slider kích thước cho key config ----------
+    ('add(slider("Bán kính", 50, 400,',
+     'add(slider("Kích thước nút", 100, 500, k.size) {\n'
+     '                    resizeChip(chip, k, it); k.opt.put("radius", it * 3 / 4)\n'
+     '                }.first)\n'
+     '                add(slider("Bán kính", 50, 400,'),
+
+    ('add(hotkeyRow("Phím / chuột", k.keyCode) { assign(chip, k, it) })',
+     'add(hotkeyRow("Phím / chuột", k.keyCode) { assign(chip, k, it) })\n'
+     '                add(slider("Kích thước nút", 50, 200, k.size) {\n'
+     '                    resizeChip(chip, k, it)\n'
+     '                }.first)'),
+
+    # ---------- B3. Đổi default size ----------
+    ('size: Int = 120) {',
+     'size: Int = 84) {'),
+
+    ('KeyConfig("key", "?", e.x - 60, e.y - 60, 120)',
+     'KeyConfig("key", "?", e.x - 42, e.y - 42, 84)'),
+
+    # ---------- B4. Migrate config cũ 120 -> 84 ----------
+    ('if (k.type == "free") k.name = "MOUSE"\n',
+     'if (k.type == "free") k.name = "MOUSE"\n'
+     '        if (k.type != "joy" && k.size == 120) {\n'
+     '            k.x += 18; k.y += 18; k.size = 84\n'
+     '        }\n'),
+
+    # ---------- B5. Hàm resizeChip ----------
+    ('    private fun addKey(',
+     '    private fun resizeChip(v: TextView, k: KeyConfig, s: Int) {\n'
+     '        val d = (k.size - s) / 2f\n'
+     '        k.x += d; k.y += d; k.size = s\n'
+     '        v.x = k.x; v.y = k.y\n'
+     '        v.layoutParams = v.layoutParams.apply { width = s; height = s }\n'
+     '        if (selected === v) placeTools(v)\n'
+     '    }\n'
+     '\n'
+     '    private fun addKey('),
+])
+EOF
+
+echo "✅ MEGA PATCH hoàn tất — nút bắn đã êm + dính kiểu GG Mouse Pro / Panda"
