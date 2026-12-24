@@ -3191,6 +3191,163 @@ patch("InputEngine.kt", [
 ])
 EOF
 echo "✅ Đã bỏ phím Y mặc định"
+# ============ HEZFOX ĐỔI VIDEO NỀN + CHỮ NEON ============
+cat > app/src/main/java/com/toolmousepcm/Neon.kt << 'EOF'
+package com.toolmousepcm
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import kotlin.math.sin
+
+object Neon {
+    private fun prefs(c: Context) = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+
+    // Bảng điều khiển trong tab Thông tin
+    fun controls(c: Context, page: LinearLayout, pickVideo: () -> Unit, resetVideo: () -> Unit) {
+        val p = prefs(c)
+        val d = c.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        fun shape(color: Int) = GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(10).toFloat(); setStroke(dp(1), 0x88FFFFFF.toInt())
+        }
+        fun add(v: View) = page.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        fun title(t: String) = add(TextView(c).apply { text = t; textSize = 14f })
+        fun chip(t: String, color: Int, f: () -> Unit) = TextView(c).apply {
+            text = t; textSize = 12f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setShadowLayer(6f, 0f, 0f, Color.BLACK)
+            background = shape(color); setPadding(dp(4), dp(9), dp(4), dp(9))
+            setOnClickListener { f() }
+        }
+        fun row(items: List<View>) = add(LinearLayout(c).apply {
+            items.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(5) }) }
+        })
+        fun slider(name: String, max: Int, key: String, def: Int): SeekBar {
+            title(name)
+            val s = SeekBar(c)
+            s.max = max; s.progress = p.getInt(key, def)
+            s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) {
+                    p.edit().putInt(key, v).apply()
+                }
+                override fun onStartTrackingTouch(b: SeekBar) {}
+                override fun onStopTrackingTouch(b: SeekBar) {}
+            })
+            add(s)
+            return s
+        }
+
+        title("🎬 VIDEO NỀN")
+        row(listOf(chip("CHỌN VIDEO", 0xCC0A5FD1.toInt(), pickVideo),
+            chip("VIDEO GỐC", 0xCC333333.toInt(), resetVideo)))
+
+        title("🌈 MÀU CHỮ NEON")
+        val hue = slider("Kéo để chọn màu", 360, "neonHue", 195)
+        row(listOf(0, 30, 55, 120, 195, 275, 320).map { h ->
+            chip(" ", Color.HSVToColor(floatArrayOf(h.toFloat(), 0.9f, 1f))) { hue.progress = h }
+        })
+
+        title("✨ HIỆU ỨNG")
+        row(listOf("TĨNH", "THỞ", "NHÁY", "CẦU VỒNG").mapIndexed { i, n ->
+            chip(n, 0xCC102A50.toInt()) { p.edit().putInt("neonMode", i).apply() }
+        })
+        slider("Tốc độ hiệu ứng", 9, "neonSpeed", 4)
+    }
+
+    // Tô màu neon động cho chữ không có nền và các tab menu (tag = neon)
+    fun start(root: View) {
+        val p = prefs(root.context)
+        val h = Handler(Looper.getMainLooper())
+        fun paint(v: View, color: Int, glow: Float) {
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) paint(v.getChildAt(i), color, glow)
+            } else if (v is TextView && v !is Button && v !is EditText &&
+                (v.background == null || v.tag == "neon")) {
+                v.setTextColor(color)
+                v.setShadowLayer(glow, 0f, 0f, color)
+            }
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                val speed = p.getInt("neonSpeed", 4) + 1
+                val t = SystemClock.uptimeMillis() / 1000f * speed
+                val mode = p.getInt("neonMode", 1)
+                var hue = p.getInt("neonHue", 195).toFloat()
+                var glow = 14f
+                var value = 1f
+                when (mode) {
+                    1 -> glow = 14f + 10f * sin(t)
+                    2 -> if (sin(t * 2f) < 0f) { glow = 2f; value = 0.55f } else glow = 20f
+                    3 -> hue = (t * 30f) % 360f
+                }
+                paint(root, Color.HSVToColor(floatArrayOf(hue, 0.75f, value)), glow)
+                h.postDelayed(this, 60)
+            }
+        }
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { h.removeCallbacks(tick); h.post(tick) }
+            override fun onViewDetachedFromWindow(v: View) { h.removeCallbacks(tick) }
+        })
+        if (root.isAttachedToWindow) h.post(tick)
+    }
+}
+EOF
+
+python3 - << 'EOF'
+import pathlib, sys
+f = pathlib.Path("app/src/main/java/com/toolmousepcm/MainActivity.kt")
+s = f.read_text()
+
+def patch(old, new):
+    global s
+    if old not in s: sys.exit("::error::Không tìm thấy: " + old)
+    s = s.replace(old, new, 1)
+
+patch('    private var soundOn = true\n',
+      '    private var soundOn = true\n\n'
+      '    private val videoPicker = registerForActivityResult(\n'
+      '        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->\n'
+      '        if (uri != null) {\n'
+      '            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }\n'
+      '            getSharedPreferences("ui", MODE_PRIVATE).edit().putString("video", uri.toString()).apply()\n'
+      '            recreate()\n'
+      '        }\n'
+      '    }\n')
+
+patch('        vv.setVideoURI(Uri.parse("android.resource://$packageName/$bgId"))\n',
+      '        val ui = getSharedPreferences("ui", MODE_PRIVATE)\n'
+      '        val original = Uri.parse("android.resource://$packageName/$bgId")\n'
+      '        vv.setOnErrorListener { _, _, _ ->\n'
+      '            if (ui.contains("video")) {\n'
+      '                ui.edit().remove("video").apply()\n'
+      '                toast("Không mở được video, đã dùng video gốc")\n'
+      '                vv.setVideoURI(original)\n'
+      '            }\n'
+      '            true\n'
+      '        }\n'
+      '        vv.setVideoURI(ui.getString("video", null)?.let { Uri.parse(it) } ?: original)\n')
+
+patch('        val hez = HezPages(this)\n',
+      '        val hez = HezPages(this)\n'
+      '        Neon.controls(this, infoPage, { videoPicker.launch(arrayOf("video/*")) }, {\n'
+      '            getSharedPreferences("ui", MODE_PRIVATE).edit().remove("video").apply()\n'
+      '            recreate()\n'
+      '        })\n')
+
+patch('tabs.add(tab); menu.addView(tab, gap())', 'tab.tag = "neon"; tabs.add(tab); menu.addView(tab, gap())')
+patch('        setContentView(root)\n', '        setContentView(root)\n        Neon.start(root)\n')
+f.write_text(s)
+EOF
+echo "✅ Đã thêm đổi video nền và chữ neon"
+
+
 exit 0
 # ============================================================
 # HEZFOX FIRE-BUTTON REWRITE (GG Mouse Pro 3 style)
